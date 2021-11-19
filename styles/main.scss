@@ -1,0 +1,66 @@
+$primary-hue: 30;
+$color-10: hsl($primary-hue, 24%, 85%);
+$color-30: hsl($primary-hue, 56%, 45%);
+$color-60: hsl($primary-hue, 70%, 16%);
+$color-shadow: hsla($primary-hue, 60%, 20%, .2);
+
+html, body {
+    margin: 3mm;
+    background-color: hsl($primary-hue, 12%, 9%);
+    color: $color-10;
+    height: 100%;
+    font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+}
+
+.card {
+    display: inline-flex;
+    flex-direction: row;
+
+    padding: 4mm;
+    border-radius: 3mm;
+    background-color: $color-60;
+    box-shadow: 1px 4px 8px $color-shadow;
+
+    .details {
+        display: flex;
+        flex-direction: column;
+
+        $avatar-radius: 2mm;
+        .avatar {
+            height: 4cm;
+            width: 3cm;
+            border-radius: $avatar-radius;
+
+            background-size: auto 100%;
+            background-position: center center;
+        }
+
+        .name {
+            font-weight: 300;
+            font-size: 12pt;
+            margin-top: 2mm;
+        }
+
+        .footnotes {
+            font-weight: 400;
+            font-size: 7pt;
+            color: desaturate($color: $color-30, $amount: 36%);
+            margin-bottom: 1mm;
+
+            label:not(:last-child)::after {
+                content: ",";
+            }
+        }
+
+        &:not(:last-child) {
+            .avatar {
+                border-radius: $avatar-radius 0 0 $avatar-radius;
+            }
+            + .details {
+                .avatar {
+                    border-radius: 0 $avatar-radius $avatar-radius 0;
+                }
+            }
+        }
+    }
+}

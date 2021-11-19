@@ -1,0 +1,95 @@
+{
+    "focus": "nikhil",
+
+    "nikhil": {
+        "gender": "Male",
+        "name": "Nikhil Biswas",
+        "parents": ["harinanda", "sushila"],
+        "spouse": "ratna",
+        "children": ["arindam", "sreelekha"],
+        "image": "/db/images/nikhil biswas.jpg",
+        "details": ["Age: 57", "Retired"]
+    },
+    "ratna": {
+        "gender": "Female",
+        "name": "Ratna Biswas",
+        "parents": ["amulya", "kamala"],
+        "spouse": "nikhil",
+        "children": ["arindam", "sreelekha"]
+    },
+    "arindam": {
+        "gender": "Male",
+        "name": "Arindam Biswas",
+        "nickname": "Raju",
+        "parents": ["nikhil", "ratna"],
+        "spouse": "anamika"
+    },
+    "sreelekha": {
+        "gender": "Female",
+        "name": "Sreelekha Biswas",
+        "nickname": "Neha",
+        "parents": ["nikhil", "ratna"]
+    },
+    "anamika": {
+        "gender": "Female",
+        "name": "Anamika Biswas",
+        "parents": ["bhupal", "chitra"],
+        "spouse": "arindam"
+    },
+    "harinanda": {
+        "gender": "Male",
+        "name": "Harinanda Biswas",
+        "parents": ["chandramohan"],
+        "spouse": "sushila",
+        "children": ["sunil", "nikhil", "swarna", "tara", "akhil", "uttam", "goutam"],
+        "late": true
+    },
+    "sushila": {
+        "gender": "Female",
+        "name": "Sushila Biswas",
+        "spouse": "harinanda",
+        "children": ["sunil", "nikhil", "swarna", "tara", "akhil", "uttam", "goutam"],
+        "late": true
+    },
+    
+
+
+    "chandramohan": {
+        "gender": "Male",
+        "name": "Chandra Mohan Biswas",
+        "children": ["harinanda"],
+        "late": true
+    },
+    "sunil": {
+        "gender": "Male",
+        "name": "Sunil Biswas"
+    },
+    "akhil": {
+        "gender": "Male",
+        "name": "Akhil Biswas"
+    },
+    "uttam": {
+        "gender": "Male",
+        "name": "Uttam Biswas"
+    },
+    "goutam": {
+        "gender": "Male",
+        "name": "Goutam Biswas"
+    },
+    "swarna": {
+        "gender": "Female",
+        "name": "Swarna Sarkar"
+    },
+    "tara": {
+        "gender": "Female",
+        "name": "Tara ?"
+    },
+    "amulya": {
+        "gender": "Male",
+        "name": "Amulya Charan Mandal"
+    },
+    "kamala": {
+        "gender": "Female",
+        "name": "Kamala Rani Mandal"
+    }
+}
