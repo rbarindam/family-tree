@@ -6,13 +6,15 @@ window.onload = () => {
         let _templates = {
             block: "#t-person-block".node().innerHTML,
             card: "#t-person-card".node().innerHTML,
-            details: "#t-person-details".node().innerHTML
+            details: "#t-person-details".node().innerHTML,
+            kidBlock: "#t-kid-block".node().innerHTML
         };
 
         return {
             block: (self, parents) => _templates.block.substitute({self, parents: parents.join('')}),
             card: (details) => _templates.card.substitute({details: details.join('')}),
             details: (data) => _templates.details.substitute(data),
+            kidBlock: (self, kids) => _templates.kidBlock.substitute({self, kids: kids.join('')})
         }
     })();
 
@@ -40,17 +42,33 @@ const populate = (main) => {
     document.body.innerHTML = untilMain;
     putArrows();
 
+    // const afterMain = populateKids(mainCouple);
+    // document.body.innerHTML += `<div class="row kids">${afterMain}</div>`;
+    // putKidArrows();
     const afterMain = populateKids(mainCouple);
-    document.body.innerHTML += `<div class="row kids">${afterMain}</div>`;
+    document.body.innerHTML += `<div class="kid section">${afterMain}</div>`;
     putKidArrows();
 };
+
+const populateKidsOf = (couple) => {
+    if( !couple?.length ) {
+        return null;
+    }
+    couple = couple.filter(Object.notNull);
+    let self = templates.card(couple.map(templates.details));
+    let kids = couple.filter(Object.notNull)
+        .flatMap(self => self.children).distinct()
+        .map(kid => toCouple(kid).filter(Object.notNull))
+        .map(populateKidsOf);
+
+    return templates.kidBlock(self, kids);
+}
 
 const populateKids = (us) => us.filter(Object.notNull)
         .flatMap(me => me.children)
         .distinct()
         .map(kid => toCouple(kid).filter(Object.notNull))
-        .map(them => them.map(templates.details))
-        .map(kids => templates.card(kids))
+        .map(populateKidsOf)
         .join('');
 
 const putKidArrows = () => {
@@ -58,8 +76,19 @@ const putKidArrows = () => {
         from: e => LeaderLine.pointAnchor(e, { y: '100%' }),
         to: e => LeaderLine.pointAnchor(e, { y: 0 })
     }
-    const us = "body > .block > .row.self > .card".node();
-    ".row.kids > .card".nodes().forEach(kid => connect(us, kid, transformation));
+    // const us = "body > .kid.block > .row.self > .card".node();
+    // ".row.kids > .card".nodes().forEach(kid => connect(us, kid, transformation));
+
+    // connect kids
+    let us = "body > .person.block > .row.self > .person.card".node();
+    "body > .kid.section > .kid.block > .row.self > .person.card".nodes()
+    .forEach(kid => connect(us, kid, transformation));
+
+    // connect grand kids
+    ".kid.section .kid.block".nodes().forEach(block => {
+        let self = ":scope > .row.self > .card".node(block);
+        ":scope > .row.kids > .kid.block > .row.self > .card".nodes(block).forEach(kid => connect(self, kid, transformation));
+    });
 }
 
 const populateUs = (us) => {
@@ -74,7 +103,7 @@ const populateUs = (us) => {
 }
 
 const putArrows = () => {
-    ".block".nodes().forEach(block => {
+    ".person.block".nodes().forEach(block => {
         let self = ":scope > .row.self > *".node(block);
         ":scope > .row.parent > *".nodes(block).forEach(parent => connect(parent, self));
     })
@@ -179,7 +208,11 @@ const connect = (() => {
         new LeaderLine(transformation.from(from), transformation.to(to), {
             color: connectedTo?.color || '#ebc8a6',
             startPlug: 'square',
-            endPlug: 'square'
+            endPlug: 'square',
+            dropShadow: true,
+            hoverStyle: {
+                dash: {animation: true}
+            }
         })
     }
 })()

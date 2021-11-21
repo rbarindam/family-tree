@@ -16,14 +16,6 @@ html, body {
     }
 }
 
-.block {
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    justify-content: flex-end;
-    gap: 2cm;
-}
-
 .row {
     display: flex;
     flex-direction: row;
@@ -32,10 +24,33 @@ html, body {
     flex-grow: 1;
     flex-wrap: wrap;
     gap: 2cm;
+}
 
-    &.kids {
-        margin: 2in 2mm;
-        padding-bottom: 2cm;
+.block {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 2cm;
+
+    &.kid {
+        display: inline-flex;
+        gap: 1cm;
+    }
+}
+
+.kid.section {
+    display: flex;
+    flex-direction: row;
+    align-items: flex-start;
+    justify-content: center;
+    flex-grow: 1;
+    flex-wrap: wrap;
+    gap: 2cm;
+    margin-top: 1cm;
+
+    .row {
+        align-items: flex-start;
     }
 }
 
