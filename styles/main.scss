@@ -10,6 +10,31 @@ html, body {
     color: $color-10;
     height: 100%;
     font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+
+    * {
+        position: relative;
+    }
+}
+
+.block {
+    display: inline-flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 2cm;
+}
+
+.row {
+    display: flex;
+    flex-direction: row;
+    justify-content: center;
+    gap: 2cm;
+
+    &.kids {
+        margin: 2in 2mm;
+        padding-bottom: 2cm;
+        justify-content: flex-start;
+    }
 }
 
 .card {
@@ -21,18 +46,46 @@ html, body {
     background-color: $color-60;
     box-shadow: 1px 4px 8px $color-shadow;
 
+    cursor: pointer;
+    transition: transform 240ms ease;
+
+    &:hover {
+        box-shadow: 1px 8px 16px $color-shadow;
+        transform: scale(1.01);
+    }
+
+    * {
+        cursor: inherit;
+    }
+
     .details {
         display: flex;
         flex-direction: column;
 
         $avatar-radius: 2mm;
+        .avatar, .name, .footnotes {
+            width: 3cm;
+            word-wrap: break-word;
+        }
+
         .avatar {
             height: 4cm;
-            width: 3cm;
             border-radius: $avatar-radius;
 
             background-size: auto 100%;
             background-position: center center;
+
+            &:not([data-image]) {
+                &::after {
+                    position: absolute;
+                    top: 50%; left: 50%;
+                    transform: translate(-50%, -50%) scaleX(.9);
+
+                    content: attr(data-alt);
+                    font-size: 36pt;
+                    text-shadow: 1mm 1mm 4px $color-shadow;
+                }
+            }
         }
 
         .name {

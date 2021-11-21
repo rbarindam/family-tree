@@ -12,9 +12,9 @@
     <link rel="stylesheet" href="styles/main.css"/>
 </head>
 <body>
-    <div class="person card">
-        <div class="details his">
-            <div class="avatar" style="background-image: url('/db/images/nikhilbiswas.jpg');"></div>
+    <!-- <div class="person card">
+        <div class="person details his" id="nikhil">
+            <div class="avatar" data-image="/db/images/nikhilbiswas.jpg" data-alt="NB"></div>
             <label class="name">Nikhil Biswas</label>
             <div class="footnotes">
                 <label class="gender">Male</label>
@@ -22,8 +22,8 @@
                 <label>Retired</label>
             </div>
         </div>
-        <div class="details her">
-            <div class="avatar" style="background-image: url('/db/images/ratnabiswas.jpg');"></div>
+        <div class="person details her" id="ratna">
+            <div class="avatar" data-image="/db/images/ratnabiswas.jpg" data-alt="RB"></div>
             <label class="name">Ratna Biswas</label>
             <div class="footnotes">
                 <label class="gender">Female</label>
@@ -31,17 +31,25 @@
                 <label>Housewife</label>
             </div>
         </div>
-    </div>
-    <div class="person card">
-        <div class="details his">
-            <div class="avatar" style="background-image: url('/db/images/nikhilbiswas.jpg');"></div>
-            <label class="name">Nikhil Biswas</label>
+    </div> -->
+    <script type="text/template" id="t-person-block">
+        <div class="person block">
+            <div class="row parent">{{parents}}</div>
+            <div class="row self">{{self}}</div>
+        </div>
+    </script>
+    <script type="text/template" id="t-person-card">
+        <div class="person card">{{details}}</div>
+    </script>
+    <script type="text/template" id="t-person-details">
+        <div class="person details {{calling}}" onclick="navigateTo(this)" id="{{id}}">
+            <div class="avatar" {{data-image}} data-alt="{{initials}}"></div>
+            <label class="name">{{name}}</label>
             <div class="footnotes">
-                <label class="gender">Male</label>
-                <label>Age: 57</label>
-                <label>Retired</label>
+                <label class="gender">{{gender}}</label>
+                <label class="gender">{{life}}</label>
             </div>
         </div>
-    </div>
+    </script>
 </body>
 </html>

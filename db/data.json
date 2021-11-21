@@ -7,34 +7,42 @@
         "parents": ["harinanda", "sushila"],
         "spouse": "ratna",
         "children": ["arindam", "sreelekha"],
-        "image": "/db/images/nikhil biswas.jpg",
-        "details": ["Age: 57", "Retired"]
+        "image": "/db/images/nikhil.jpg",
+        "life": "1964"
     },
     "ratna": {
         "gender": "Female",
         "name": "Ratna Biswas",
         "parents": ["amulya", "kamala"],
         "spouse": "nikhil",
-        "children": ["arindam", "sreelekha"]
+        "children": ["arindam", "sreelekha"],
+        "image": "/db/images/ratna.jpg",
+        "life": "1972"
     },
     "arindam": {
         "gender": "Male",
         "name": "Arindam Biswas",
         "nickname": "Raju",
         "parents": ["nikhil", "ratna"],
-        "spouse": "anamika"
+        "spouse": "anamika",
+        "image": "/db/images/arindam.jpg",
+        "life": "1992"
     },
     "sreelekha": {
         "gender": "Female",
         "name": "Sreelekha Biswas",
         "nickname": "Neha",
-        "parents": ["nikhil", "ratna"]
+        "parents": ["nikhil", "ratna"],
+        "image": "/db/images/sreelekha.jpg",
+        "life": "2006"
     },
     "anamika": {
         "gender": "Female",
         "name": "Anamika Biswas",
         "parents": ["bhupal", "chitra"],
-        "spouse": "arindam"
+        "spouse": "arindam",
+        "image": "/db/images/anamika.jpg",
+        "life": "1992"
     },
     "harinanda": {
         "gender": "Male",
@@ -49,7 +57,8 @@
         "name": "Sushila Biswas",
         "spouse": "harinanda",
         "children": ["sunil", "nikhil", "swarna", "tara", "akhil", "uttam", "goutam"],
-        "late": true
+        "late": true,
+        "life": "Expired. 2019"
     },
     
 
@@ -86,10 +95,26 @@
     },
     "amulya": {
         "gender": "Male",
-        "name": "Amulya Charan Mandal"
+        "name": "Amulya Charan Mandal",
+        "spouse": "kamala",
+        "children": ["ratna"],
+        "late": true
     },
     "kamala": {
         "gender": "Female",
-        "name": "Kamala Rani Mandal"
+        "name": "Kamala Rani Mandal",
+        "spouse": "amulya",
+        "children": ["ratna"],
+        "late": true
+    },
+    "bhupal": {
+        "gender": "Male",
+        "name": "Bhupal Kanti Bose",
+        "children": ["anamika"]
+    },
+    "chitra": {
+        "gender": "Female",
+        "name": "Chitra Bose",
+        "children": ["anamika"]
     }
 }
