@@ -107,8 +107,13 @@ html, body {
             color: desaturate($color: $color-30, $amount: 36%);
             margin-bottom: 1mm;
 
-            label:not(:last-child)::after {
+            display: flex;
+            flex-direction: row-reverse;
+            justify-content: flex-end;
+
+            .life:not(:empty) + .gender::after {
                 content: ",";
+                margin-right: 2px;
             }
         }
 

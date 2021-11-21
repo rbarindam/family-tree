@@ -57,6 +57,19 @@
         "image": "/db/images/anamika.jpg",
         "life": "1992"
     },
+    "bhupal": {
+        "gender": "Male",
+        "name": "Bhupal Kanti Bose",
+        "spouse": "chitra",
+        "children": ["anamika"],
+        "image": "/db/images/bhupal.jpg"
+    },
+    "chitra": {
+        "gender": "Female",
+        "name": "Chitra Bose",
+        "spouse": "bhupal",
+        "children": ["anamika"]
+    },
     "harinanda": {
         "gender": "Male",
         "name": "Harinanda Biswas",
@@ -70,10 +83,197 @@
         "name": "Sushila Biswas",
         "spouse": "harinanda",
         "children": ["sunil", "nikhil", "swarna", "tara", "akhil", "uttam", "goutam"],
+        "image": "/db/images/sushila.jpg",
         "late": true,
         "life": "Exp.2019"
     },
-    
+    "amulya": {
+        "gender": "Male",
+        "name": "Amulya Charan Mandal",
+        "spouse": "kamala",
+        "children": ["ratna"],
+        "late": true
+    },
+    "kamala": {
+        "gender": "Female",
+        "name": "Kamala Rani Mandal",
+        "spouse": "amulya",
+        "children": ["doli", "biswanath", "sandhya", "ratna"],
+        "image": "/db/images/kamala.jpg",
+        "late": true
+    },
+    "doli": {
+        "gender": "Female",
+        "name": "Doli Das",
+        "parents": ["kamala"],
+        "spouse": "dilip",
+        "children": ["pinki", "tusi", "amit"],
+        "image": "/db/images/doli.jpg"
+    },
+    "dilip": {
+        "gender": "Male",
+        "name": "Dilip Das",
+        "spouse": "dilip",
+        "children": ["pinki", "tusi", "amit"]
+    },
+    "pinki": {
+        "gender": "Female",
+        "name": "Pinki Sarkar",
+        "parents": ["dilip", "doli"],
+        "spouse": "raja",
+        "children": ["rittika", "priyankshu"]
+    },
+    "raja": {
+        "gender": "Male",
+        "name": "Raja Sarkar",
+        "spouse": "pinki",
+        "children": ["rittika", "priyankshu"]
+    },
+    "rittika": {
+        "gender": "Female",
+        "name": "Rittika Sarkar",
+        "nickname": "Gungun",
+        "parents": ["raja", "pinki"]
+    },
+    "priyankshu": {
+        "gender": "Male",
+        "name": "Priyankshu Sarkar",
+        "nickname": "Shreyan",
+        "parents": ["raja", "pinki"]
+    },
+    "tusi": {
+        "gender": "Female",
+        "name": "Tusi Dutta",
+        "parents": ["dilip", "doli"],
+        "spouse": "subhamay",
+        "children": ["sounak", "sunvi"],
+        "image": "/db/images/tusi.jpg"
+    },
+    "subhamay": {
+        "gender": "Male",
+        "name": "Subhamay Dutta",
+        "spouse": "tusi",
+        "children": ["sounak", "sunvi"],
+        "image": "/db/images/subhamay.jpg"
+    },
+    "sounak": {
+        "gender": "Male",
+        "name": "Sounak Dutta",
+        "nickname": "Ayan",
+        "parents": ["subhamay", "tusi"],
+        "image": "/db/images/sounak.jpg",
+        "life": "Student"
+    },
+    "sunvi": {
+        "gender": "Female",
+        "name": "Sunvi Dutta",
+        "nickname": "Rai",
+        "parents": ["subhamay", "tusi"],
+        "image": "/db/images/sunvi.jpg",
+        "life": "Student"
+    },
+    "amit": {
+        "gender": "Male",
+        "name": "Amit Das",
+        "parents": ["dilip", "doli"],
+        "spouse": "gouri",
+        "children": [],
+        "image": "/db/images/amit.jpg"
+    },
+    "gouri": {
+        "gender": "Female",
+        "name": "Gouri Das",
+        "spouse": "amit",
+        "children": [],
+        "image": "/db/images/gouri.jpg"
+    },
+    "biswanath": {
+        "gender": "Male",
+        "name": "Biswanath Singha",
+        "parents": ["kamala"],
+        "spouse": "santana",
+        "children": ["bikram", "hasi"],
+        "life": "Exp.2014",
+        "late": true
+    },
+    "santana": {
+        "gender": "Female",
+        "name": "Santana Singha",
+        "spouse": "biswanath",
+        "children": ["bikram", "hasi"]
+    },
+    "bikram": {
+        "gender": "Male",
+        "name": "Bikram Singha",
+        "nickname": "Bubai",
+        "parents": ["biswanath", "santana"],
+        "spouse": "mousona",
+        "children": ["shreyashi", "tanisha"]
+    },
+    "mousona": {
+        "gender": "Female",
+        "name": "Mousona Singha",
+        "spouse": "bikram",
+        "children": ["shreyashi", "tanisha"],
+        "image": "/db/images/mousona.jpg"
+    },
+    "shreyashi": {
+        "gender": "Female",
+        "name": "Shreyashi Singha",
+        "nickname": "Boni",
+        "parents": ["bubai", "mousona"],
+        "image": "/db/images/shreyashi.jpg"
+    },
+    "tanisha": {
+        "gender": "Female",
+        "name": "Tanisha Singha",
+        "nickname": "Jayatree",
+        "parents": ["bubai", "mousona"]
+    },
+    "hasi": {
+        "gender": "Female",
+        "name": "Hasi",
+        "parents": ["biswanath", "santana"],
+        "spouse": "baban"
+    },
+    "baban": {
+        "gender": "Male",
+        "name": "Baban",
+        "spouse": "hasi"
+    },
+    "sandhya": {
+        "gender": "Female",
+        "name": "Sandhya Maitra",
+        "parents": ["kamala"],
+        "spouse": "biswanathmaitra",
+        "children": ["pappa", "appu"]
+    },
+    "biswanathmaitra": {
+        "gender": "Male",
+        "name": "Biswanath Maitra",
+        "spouse": "sandhya",
+        "children": ["pappa", "appu"]
+    },
+    "pappa": {
+        "gender": "Male",
+        "name": "Pappa Maitra",
+        "nickname": "Pappa",
+        "parents": ["biswanathmaitra", "sandhya"],
+        "spouse": "lovely",
+        "children": []
+    },
+    "lovely": {
+        "gender": "Female",
+        "name": "Lovely Maitra",
+        "spouse": "pappa",
+        "children": []
+    },
+    "appu": {
+        "gender": "Male",
+        "name": "Appu Maitra",
+        "nickname": "Appu",
+        "parents": ["biswanathmaitra", "sandhya"]
+    },
 
 
     "chandramohan": {
@@ -84,7 +284,44 @@
     },
     "sunil": {
         "gender": "Male",
-        "name": "Sunil Biswas"
+        "name": "Sunil Biswas",
+        "parents": ["harinanda", "sushila"],
+        "spouse": "manoroma",
+        "children": ["sandeep", "surabhi"],
+        "image": "/db/images/sunil.jpg"
+    },
+    "manoroma": {
+        "gender": "Female",
+        "name": "Manoroma Biswas",
+        "spouse": "sunil",
+        "children": ["sandeep", "surabhi"],
+        "image": "/db/images/manoroma.jpg"
+    },
+    "sandeep": {
+        "gender": "Male",
+        "name": "Sandeep Biswas",
+        "nickname": "Apu",
+        "parents": ["sunil", "manoroma"],
+        "spouse": "paromita",
+        "image": "/db/images/sandeep.jpg"
+    },
+    "paromita": {
+        "gender": "Female",
+        "name": "Paromita Biswas",
+        "nickname": "Guria",
+        "spouse": "sandeep"
+    },
+    "surabhi": {
+        "gender": "Female",
+        "name": "Surabhi Biswas",
+        "parents": ["sunil", "manoroma"],
+        "spouse": "prasenjit",
+        "image": "/db/images/surabhi.jpg"
+    },
+    "prasenjit": {
+        "gender": "Male",
+        "name": "Prasenjit Biswas",
+        "spouse": "surabhi"
     },
     "akhil": {
         "gender": "Male",
@@ -100,34 +337,60 @@
     },
     "swarna": {
         "gender": "Female",
-        "name": "Swarna Sarkar"
+        "name": "Swarna Sarkar",
+        "parents": ["harinanda", "sushila"],
+        "spouse": "gouranga",
+        "children": ["mona", "sujata"]
+    },
+    "gouranga": {
+        "gender": "Male",
+        "name": "Goouranga Sarkar",
+        "spouse": "swarna",
+        "children": ["mona", "sujata"],
+        "image": "/db/images/gouranga.jpg"
+    },
+    "mona": {
+        "gender": "Male",
+        "name": "Mona Sarkar",
+        "nickname": "Mona",
+        "parents": ["gouranga", "swarna"],
+        "late": true
+    },
+    "sujata": {
+        "gender": "Female",
+        "name": "Sujata",
+        "parents": ["gouranga", "swarna"],
+        "children": ["shan"]
+    },
+    "shan": {
+        "gender": "Male",
+        "name": "Shan",
+        "parents": ["sujata"]
     },
     "tara": {
         "gender": "Female",
-        "name": "Tara ?"
+        "name": "Tara",
+        "parents": ["harinanda", "sushila"],
+        "spouse": "nidhir",
+        "children": ["rina"],
+        "image": "/db/images/tara.jpg"
     },
-    "amulya": {
+    "nidhir": {
         "gender": "Male",
-        "name": "Amulya Charan Mandal",
-        "spouse": "kamala",
-        "children": ["ratna"],
-        "late": true
+        "name": "Nidhir",
+        "spouse": "tara",
+        "children": ["rina"]
     },
-    "kamala": {
+    "rina": {
         "gender": "Female",
-        "name": "Kamala Rani Mandal",
-        "spouse": "amulya",
-        "children": ["ratna"],
-        "late": true
+        "name": "Rina",
+        "spouse": "rana",
+        "parents": ["nidhir", "tara"],
+        "life": "Mother of a Girl"
     },
-    "bhupal": {
+    "rana": {
         "gender": "Male",
-        "name": "Bhupal Kanti Bose",
-        "children": ["anamika"]
-    },
-    "chitra": {
-        "gender": "Female",
-        "name": "Chitra Bose",
-        "children": ["anamika"]
+        "name": "Rana",
+        "spouse": "rina"
     }
 }

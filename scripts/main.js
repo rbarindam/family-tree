@@ -125,7 +125,6 @@ const normalize = ({focus, ...tree}) => {
         person['data-image'] = person.image && `data-image="${person.image}"`;
         person.bg = randomBg();
         person.color = lineColors[person.calling];
-        person.life = person.life || 'Unknown';
         person.id = id;
 
         if( person.late ) {
@@ -159,7 +158,8 @@ const connect = (() => {
         const connectedTo = _to.find(kid => _fromIds.has(kid.id));
         new LeaderLine(transformation.from(from), transformation.to(to), {
             color: connectedTo?.color || '#ebc8a6',
-            startPlug: 'square'
+            startPlug: 'square',
+            endPlug: 'square'
         })
     }
 })()
