@@ -24,6 +24,7 @@ window.onload = () => {
     // .then(() => console.log(data)) // take over from here
     .then(() => populate(data[_focusOn || data.focus]))
     .then(() => fixAvatars())
+    .then(() => putPhotosById(data))
     .catch(console.log);
 }
 
@@ -122,17 +123,36 @@ const normalize = ({focus, ...tree}) => {
         person.spouse = person.spouse && tree[person.spouse];
         person.calling = calling[person.gender];
         person.initials = toInitials(person.name);
-        person['data-image'] = person.image && `data-image="${person.image}"`;
         person.bg = randomBg();
         person.color = lineColors[person.calling];
         person.id = id;
-
+        person['data-image'] = person.image && `data-image="${person.image}"`;
         if( person.late ) {
             person.name = 'Lt. ' + person.name;
         }
     });
     return {focus, ...tree};
 };
+
+const putPhotosById = ({focus, sample, ...tree}) => Object.values(tree)
+        .filter(p => !p.image)
+        .map(p => p.id)
+        .forEach(putPhotoById);
+
+const putPhotoById = (id) => {
+    const autoUrl = `/db/images/${id}.jpg`;
+    return fetch(autoUrl).then(response => {
+        if( response.ok ) {
+            data[id].image = autoUrl;
+            const avatar = `#${id} .avatar`.node();
+            if( avatar ) {
+                avatar.setAttribute('data-image', autoUrl);
+                avatar.style['background-color'] = null;
+                avatar.style['background-image'] = `url("${autoUrl}")`;
+            }
+        }
+    });
+}
 
 const toInitials = (name) => {
     let initials = name.split(/\s+/).map(part => part[0]).map(initial => initial.toUpperCase());

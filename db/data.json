@@ -325,15 +325,57 @@
     },
     "akhil": {
         "gender": "Male",
-        "name": "Akhil Biswas"
+        "name": "Akhil Biswas",
+        "parents": ["harinanda", "sushila"],
+        "spouse": "anita",
+        "children": ["sanu"]
+    },
+    "anita": {
+        "gender": "Female",
+        "name": "Anita Biswas",
+        "spouse": "akhil",
+        "children": ["sanu"]
+    },
+    "sanu": {
+        "gender": "Male",
+        "name": "Sanu Biswas",
+        "nickname": "Rono",
+        "parents": ["akhil", "anita"],
+        "image": "/db/images/sanu.jpg"
     },
     "uttam": {
         "gender": "Male",
-        "name": "Uttam Biswas"
+        "name": "Uttam Biswas",
+        "parents": ["harinanda", "sushila"],
+        "spouse": "tithi",
+        "children": ["tanu", "ritu"]
+    },
+    "tithi": {
+        "gender": "Female",
+        "name": "Tithi Biswas",
+        "spouse": "uttam",
+        "children": ["tanu", "ritu"]
+    },
+    "tanu": {
+        "gender": "Male",
+        "name": "Tanu Biswas",
+        "parents": ["uttam", "tithi"]
+    },
+    "ritu": {
+        "gender": "Female",
+        "name": "Ritu Biswas",
+        "parents": ["uttam", "tithi"]
     },
     "goutam": {
         "gender": "Male",
-        "name": "Goutam Biswas"
+        "name": "Goutam Biswas",
+        "parents": ["harinanda", "sushila"],
+        "spouse": "pampa"
+    },
+    "pampa": {
+        "gender": "Female",
+        "name": "Pampa Biswas",
+        "spouse": "goutam"
     },
     "swarna": {
         "gender": "Female",
