@@ -63,7 +63,7 @@ html, body {
         flex-direction: column;
 
         $avatar-radius: 2mm;
-        .avatar, .name, .footnotes {
+        .avatar, .name, .nickname, .footnotes {
             width: 3cm;
             word-wrap: break-word;
         }
@@ -92,6 +92,13 @@ html, body {
             font-weight: 300;
             font-size: 12pt;
             margin-top: 2mm;
+        }
+
+        .nickname {
+            font-weight: 400;
+            font-size: 8.5pt;
+            letter-spacing: .5px;
+            color: hsl(160, 54%, 75%);
         }
 
         .footnotes {

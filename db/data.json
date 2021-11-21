@@ -1,6 +1,18 @@
 {
     "focus": "nikhil",
 
+    "sample": {
+        "gender": "Male/Female",
+        "name": "Sample",
+        "nickname": "",
+        "parents": [],
+        "spouse": "",
+        "children": [],
+        "image": "/db/images/.jpg",
+        "life": "19",
+        "late": true
+    },
+
     "nikhil": {
         "gender": "Male",
         "name": "Nikhil Biswas",
@@ -39,6 +51,7 @@
     "anamika": {
         "gender": "Female",
         "name": "Anamika Biswas",
+        "nickname": "Moon",
         "parents": ["bhupal", "chitra"],
         "spouse": "arindam",
         "image": "/db/images/anamika.jpg",
@@ -58,7 +71,7 @@
         "spouse": "harinanda",
         "children": ["sunil", "nikhil", "swarna", "tara", "akhil", "uttam", "goutam"],
         "late": true,
-        "life": "Expired. 2019"
+        "life": "Exp.2019"
     },
     
 
