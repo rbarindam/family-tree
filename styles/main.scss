@@ -17,7 +17,7 @@ html, body {
 }
 
 .block {
-    display: inline-flex;
+    display: flex;
     flex-direction: column;
     align-items: center;
     justify-content: flex-end;
@@ -27,13 +27,15 @@ html, body {
 .row {
     display: flex;
     flex-direction: row;
+    align-items: flex-end;
     justify-content: center;
+    flex-grow: 1;
+    flex-wrap: wrap;
     gap: 2cm;
 
     &.kids {
         margin: 2in 2mm;
         padding-bottom: 2cm;
-        justify-content: flex-start;
     }
 }
 
