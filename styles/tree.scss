@@ -20,6 +20,12 @@ $color-60: hsl($t-hue, 70%, 16%);
     @return $multiplier * 1cm;
 }
 
+@mixin mobile {
+    @media screen and (max-width: 720px) {
+        @content;
+    }
+}
+
 .card {
     display: inline-flex;
     flex-direction: row;
@@ -100,14 +106,83 @@ $color-60: hsl($t-hue, 70%, 16%);
     }
 }
 
-body {
+
+@mixin pill {
+    background: #212121;
+    border: solid 1px #181818;
+    border-radius: 99in;
+    box-shadow: 1px 2px 4px rgba(21, 21, 21, .5);
+
+    transition: all 120ms ease;
+    &:hover, &:focus {
+        box-shadow: 2px 4px 8px rgba(21, 21, 21, .5);
+    }
+}
+
+.menubar {
+    margin: 2mm 5mm 0 5mm;
+
+    $text-color: #c0c0c0;
+    .searchbar {
+        display: inline-block;
+        left: 50%; transform: translateX(-50%);
+
+        #search {
+            all: unset;
+            box-sizing: border-box;
+            padding: 3mm 6mm calc(3mm + 2pt) 12mm;
+            width: 45vw;
+
+            @include mobile {
+                width: 100%;
+            }
+
+            @include pill;
+            color: $text-color;
+
+            + [for="search"] {
+                position: absolute;
+                top: calc(3mm + 1pt); left: 4mm;
+
+                color: #727272;
+            }
+        }
+    }
+
+    .search-results {
+        display: flex;
+        flex-direction: row;
+        justify-content: center;
+        flex-wrap: wrap;
+        gap: 2mm;
+
+        @include mobile {
+            justify-content: flex-start;
+        }
+
+        &:not(:empty) {
+            margin-top: 3mm;
+        }
+
+        a:link, a:visited, a:focus {
+            all: unset;
+            cursor: pointer;
+
+            color: $text-color;
+            font-size: 9pt;
+            padding: 2pt 7pt 3pt 7pt;
+            @include pill;
+        }
+    }
+}
+
+#tree {
     display: flex;
     flex-direction: row;
     flex-wrap: nowrap;
-    overflow: auto;
     
     $gap: 12mm;
-    margin: $gap 0;
+    padding: $gap 0;
 
     .block {
         display: inline-flex;

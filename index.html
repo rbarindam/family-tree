@@ -13,7 +13,7 @@
     <script src="scripts/tree-maker.js"></script>
 
     <link rel="stylesheet" href="/styles/tree.css"/>
-
+    <link rel="stylesheet" href="https://fonts.googleapis.com/icon?family=Material+Icons+Outlined"/>
 </head>
 <body>
     <script type="text/template" id="t-card">
@@ -37,5 +37,13 @@
             <div class="row self">{{self}}</div>
         </div>
     </script>
+    <div class="menubar">
+        <div class="searchbar">
+            <input type="text" name="family-tree-search" id="search" placeholder="Enter name to search" spellcheck="false"/>
+            <label for="search"><span class="material-icons-outlined">search</span></label>
+        </div>
+        <div class="search-results"></div>
+    </div>
+    <div id="tree"></div>
 </body>
 </html>

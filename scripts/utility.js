@@ -37,6 +37,9 @@ Array.prototype.distinct = function() {
 Array.prototype.flatten = function() {
     return this.join('');
 }
+Array.prototype.limit = function(limit) {
+    return this.slice(0, limit);
+}
 Object.isNull = t => !t;
 Object.notNull = t => !Object.isNull(t);
 Object.randomColor = () => `hsl(${Math.randomInt(0, 360)}, ${Math.randomInt(30, 50)}%, ${Math.randomInt(30, 50)}%)`;

@@ -65,6 +65,17 @@ function initializeUI() {
                     }
                 })
             }
-        })()
+        })(),
+
+        search: {
+            input: "#search".node(),
+            results: (() => {
+                const container = ".search-results".node();
+                return {
+                    reset: () => container.innerHTML = "",
+                    add: ({id, name}) => container.innerHTML += `<a href="?focus=${id}">${name}</a>`
+                }
+            })()
+        }
     }
 }

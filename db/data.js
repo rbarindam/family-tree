@@ -442,22 +442,36 @@ const checkId = (() => {
     }
 });
 
-const spouses = (() => {
-    const _spouseIndex = {};
+const spouses = {};
+const idNames = [];
+
+const indexIdName = (self, id) => {
+    id = id || self.id;
+    checkId(id);
+    idNames.push({
+        id,
+        name: self.name,
+        nickname: self.nickname,
+        nameLower: self.name.toLowerCase(),
+        nicknameLower: self.nickname?.toLowerCase()
+    });
+}
+
+(function createIndexes() {
     Object.entries(family).forEach(([id, details]) => {
-        checkId(id);
+        indexIdName(details, id);
         if( details.spouse?.id ) {
-            _spouseIndex[details.spouse.id] = id;
-            checkId(details.spouse.id);
+            spouses[details.spouse.id] = id;
+            indexIdName(details.spouse);
         }
     });
-    return _spouseIndex;
 })();
 
 var data = {
     focus: location.search.replace(/\?focus=([a-zA-Z]+)?$/, "$1") || 'gopalmajhi',
     byId: (id) => id && (family[id] || (spouses[id] && family[spouses[id]])),
-    trueSelf: (id) => family[id] ? family[id] : data.byId(id).spouse
+    trueSelf: (id) => family[id] ? family[id] : data.byId(id).spouse,
+    byName: (name) => idNames.filter(idname => idname.nameLower.includes(name) || idname.nicknameLower?.includes(name))
 };
 
 (function _preprocess() {
