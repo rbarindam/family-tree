@@ -82,12 +82,16 @@ const family = {
         spouse: {
             id: 'kamala',
             name: 'Kamala Rani Mondal',
-            parent: 'balarammitra'
-        }
+            parent: 'balarammitra',
+            late: true
+        },
+        life: "Exp.1991",
+        late: true
     },
     balarammitra: {
         name: 'Balaram Mitra',
-        kids: ['kalipada', 'kamala']
+        kids: ['kalipada', 'kamala'],
+        late: true
     },
     kalipada: {
         name: 'Kalipada Mitra',
@@ -96,7 +100,8 @@ const family = {
         spouse: {
             id: 'munu',
             name: 'Munu Mitra'
-        }
+        },
+        late: true
     },
     jibon: {
         name: 'Jibon Mitra',
@@ -128,24 +133,29 @@ const family = {
     kunjabihari: {
         name: 'Kunja Bihari Mondal',
         parent: 'rajbihari',
-        kids: ['balaram', 'amulya', 'lakkhi']
+        kids: ['balaram', 'amulya', 'lakkhi'],
+        late: true
     },
     balaram: {
         name: 'Balaram Mondal',
-        parent: 'kunjabihari'
+        parent: 'kunjabihari',
+        late: true
     },
     lakkhi: {
         name: 'Lakkhi Mondal',
-        parent: 'kunjabihari'
+        parent: 'kunjabihari',
+        late: true
     },
     rajbihari: {
         name: 'Raj Bihari Mondal',
         parent: 'binodbihari',
-        kids: ['kunjabihari']
+        kids: ['kunjabihari'],
+        late: true
     },
     binodbihari: {
         name: 'Binod Bihari Mondal',
-        kids: ['rajbihari']
+        kids: ['rajbihari'],
+        late: true
     },
     prafulla: {
         name: 'Prafulla',
@@ -460,12 +470,8 @@ var data = {
 
     const doCommons = (self) => {
         self.color = Object.randomColor();
-        self.life = self.life || 'X-X';
         self.image = `/db/images/${self.id}.jpg`;
-
-        if( self.late ) {
-            self.name = 'Lt. ' + self.name;
-        }
+        self.life = self.life || (self.late ? 'Expired' : '_');
 
         if( !data.byId(self.parent) ) {
             self.parent = '';
