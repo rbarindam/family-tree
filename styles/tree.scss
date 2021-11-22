@@ -85,14 +85,15 @@ $color-60: hsl($t-hue, 70%, 16%);
 
         .footnotes {
             display: flex;
-            flex-direction: row;
+            flex-direction: row-reverse;
+            justify-content: flex-end;
             gap: 2px;
 
             font-weight: 500;
             font-size: 7pt;
             color: $color-30;
 
-            label:not(:last-child)::after {
+            .life:not(:empty) + .gender::after {
                 content: ",";
             }
         }

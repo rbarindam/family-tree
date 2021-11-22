@@ -471,7 +471,11 @@ var data = {
     const doCommons = (self) => {
         self.color = Object.randomColor();
         self.image = `/db/images/${self.id}.jpg`;
-        self.life = self.life || (self.late ? 'Expired' : '_');
+
+        if( self.late ) {
+            if( !self.life ) self.life = "Expired";
+            else if( !/Exp/i.test(self.life) ) self.life += ", Expired";
+        }
 
         if( !data.byId(self.parent) ) {
             self.parent = '';
