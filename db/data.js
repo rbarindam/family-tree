@@ -77,12 +77,102 @@ const family = {
     },
     amulya: {
         name: 'Amulya Charan Mondal',
-        /* TODO: boromamar naam ki thik? chotomamar e ba naam ki? choto mamir? */
-        kids: ['biswanath', 'doli', 'sandhya', 'chotomama', 'ratna'],
+        parent: 'kunjabihari',
+        kids: ['jyotshna', 'biswanath', 'doli', 'sandhya', 'sushanta', 'ratna'],
         spouse: {
             id: 'kamala',
-            name: 'Kamala Rani Mondal'
+            name: 'Kamala Rani Mondal',
+            parent: 'balarammitra'
         }
+    },
+    balarammitra: {
+        name: 'Balaram Mitra',
+        kids: ['kalipada', 'kamala']
+    },
+    kalipada: {
+        name: 'Kalipada Mitra',
+        parent: 'balarammitra',
+        kids: ['jibon', 'bapi', 'tabbu', 'chobi', 'rubi', 'mamoni'],
+        spouse: {
+            id: 'munu',
+            name: 'Munu Mitra'
+        }
+    },
+    jibon: {
+        name: 'Jibon Mitra',
+        parent: 'kalipada'
+    },
+    bapi: {
+        name: 'Bapi Mitra',
+        parent: 'kalipada'
+    },
+    tabbu: {
+        name: 'Tabbu Mitra',
+        parent: 'kalipada'
+    },
+    chobi: {
+        gender: 'Female',
+        name: 'Chobi Mitra',
+        parent: 'kalipada'
+    },
+    rubi: {
+        gender: 'Female',
+        name: 'Rubi Mitra',
+        parent: 'kalipada'
+    },
+    mamoni: {
+        gender: 'Female',
+        name: 'Mamoni Mitra',
+        parent: 'kalipada'
+    },
+    kunjabihari: {
+        name: 'Kunja Bihari Mondal',
+        parent: 'rajbihari',
+        kids: ['balaram', 'amulya', 'lakkhi']
+    },
+    balaram: {
+        name: 'Balaram Mondal',
+        parent: 'kunjabihari'
+    },
+    lakkhi: {
+        name: 'Lakkhi Mondal',
+        parent: 'kunjabihari'
+    },
+    rajbihari: {
+        name: 'Raj Bihari Mondal',
+        parent: 'binodbihari',
+        kids: ['kunjabihari']
+    },
+    binodbihari: {
+        name: 'Binod Bihari Mondal',
+        kids: ['rajbihari']
+    },
+    prafulla: {
+        name: 'Prafulla',
+        parent: 'amulya',
+        kids: ['pradip', 'runu', 'jhunu', 'bacchu'],
+        spouse: {
+            id: 'jyotshna',
+            name: 'Jyotshna'
+        }
+    },
+    pradip: {
+        name: 'Pradip',
+        parent: 'prafulla'
+    },
+    runu: {
+        gender: 'Female',
+        name: 'Runu',
+        parent: 'prafulla'
+    },
+    jhunu: {
+        gender: 'Female',
+        name: 'Jhunu',
+        parent: 'prafulla'
+    },
+    bacchu: {
+        name: 'Bacchu',
+        parent: 'prafulla'
     },
     biswanath: {
         name: 'Biswanath Singha',
@@ -185,16 +275,17 @@ const family = {
     },
     biswanathmaitra: {
         name: 'Biswanath Maitra',
-        kids: ['pappa', 'appu'], // TODO: certificate names please
+        nickname: 'Pradip',
+        kids: ['siddharth', 'rahul'],
         spouse: {
             id: 'sandhya',
             name: 'Sandhya Maitra',
             parent: 'kamala'
         }
     },
-    pappa: {
-        name: 'Pappa Maitra',
-        nickname: 'pappa',
+    siddharth: {
+        name: 'Siddharth Maitra',
+        nickname: 'Pappa',
         parent: 'biswanathmaitra',
         kids: [], // TODO: there's a boy
         spouse: {
@@ -202,11 +293,35 @@ const family = {
             name: 'Lovely Maitra'
         }
     },
-    appu: {
-        name: 'Appu Maitra',
+    rahul: {
+        name: 'Rahul Maitra',
         nickname: 'Appu',
         parent: 'biswanathmaitra',
         // spouse: {} TODO: boudir naam ta jante hobe
+    },
+    sushanta: {
+        name: 'Sushanta Singha',
+        parent: 'kamala',
+        kids: ['tultuli', 'prasenjit', 'ujjal'],
+        spouse: {
+            id: 'jogumaya',
+            name: 'Jogumaya Singha',
+            nickname: 'Shikha'
+        }
+    },
+    tultuli: {
+        name: 'Tultuli',
+        parent: 'sushanta'
+    },
+    prasenjit: {
+        name: 'Prasenjit Singha',
+        nickname: 'Chotka',
+        parent: 'sushanta'
+    },
+    ujjal: {
+        name: 'Ujjal Singha',
+        nickname: 'kalu',
+        parent: 'sushanta'
     },
     bhupal: {
         name: 'Bhupal Kanti Bose',
@@ -227,7 +342,8 @@ const family = {
     },
     mona: {
         name: 'Mona',
-        parent: 'gouranga'
+        parent: 'gouranga',
+        late: true
     },
     /* TODO: sujata's husband name, surname & probably names of parent-in-laws */
     sujata: {
