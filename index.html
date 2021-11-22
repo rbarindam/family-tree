@@ -6,56 +6,35 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Family Tree</title>
 
-    <script src="/scripts/leader-line.min.js"></script>
-    <script src="/scripts/main.js"></script>
-    <script src="/scripts/utility.js"></script>
-    <link rel="stylesheet" href="styles/main.css"/>
+    <script src="scripts/library/leader-line.min.js"></script>
+    <script src="scripts/utility.js"></script>
+    <script src="db/data.js"></script>
+    <script src="scripts/ui.js"></script>
+    <script src="scripts/tree-maker.js"></script>
+
+    <link rel="stylesheet" href="/styles/tree.css"/>
+
 </head>
 <body>
-    <!-- <div class="person card">
-        <div class="person details his" id="nikhil">
-            <div class="avatar" data-image="/db/images/nikhilbiswas.jpg" data-alt="NB"></div>
-            <label class="name">Nikhil Biswas</label>
-            <div class="footnotes">
-                <label class="gender">Male</label>
-                <label>Age: 57</label>
-                <label>Retired</label>
+    <script type="text/template" id="t-card">
+        <div class="{{calling}} body" id="{{id}}" data-parent={{parent}}>
+            <div class="avatar" style="background-color: {{color}}">
+                <!-- set background-image or set background-color & aria-nodp="<<initials>>" -->
             </div>
-        </div>
-        <div class="person details her" id="ratna">
-            <div class="avatar" data-image="/db/images/ratnabiswas.jpg" data-alt="RB"></div>
-            <label class="name">Ratna Biswas</label>
-            <div class="footnotes">
-                <label class="gender">Female</label>
-                <label>Age: 49</label>
-                <label>Housewife</label>
+            <div class="names">
+                <label class="name">{{name}}</label>
+                <label class="nickname">{{nickname}}</label>
             </div>
-        </div>
-    </div> -->
-    <script type="text/template" id="t-person-block">
-        <div class="person block">
-            <div class="row parent">{{parents}}</div>
-            <div class="row self">{{self}}</div>
-        </div>
-    </script>
-    <script type="text/template" id="t-kid-block">
-        <div class="kid block">
-            <div class="row self">{{self}}</div>
-            <div class="row kids">{{kids}}</div>
-        </div>
-    </script>
-    <script type="text/template" id="t-person-card">
-        <div class="person card">{{details}}</div>
-    </script>
-    <script type="text/template" id="t-person-details">
-        <div class="person details {{calling}}" onclick="navigateTo(this)" id="{{id}}">
-            <div class="avatar" {{data-image}} data-alt="{{initials}}"></div>
-            <label class="name">{{name}}</label>
-            <label class="nickname">{{nickname}}</label>
             <div class="footnotes">
-                <label class="life">{{life}}</label>
                 <label class="gender">{{gender}}</label>
+                <label class="life">{{life}}</label>
             </div>
+        </div>
+    </script>
+    <script type="text/template" id="t-block">
+        <div class="block {{isFor}}"> <!-- is-for:[parent, kids] -->
+            <div class="row them">{{them}}</div>
+            <div class="row self">{{self}}</div>
         </div>
     </script>
 </body>

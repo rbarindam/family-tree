@@ -1,0 +1,137 @@
+html, body {
+    margin: unset;
+    background-color: #282828;
+    font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+
+    * {
+        position: relative;
+    }
+}
+
+$t-hue: 30;
+$color-10: hsl($t-hue, 24%, 85%);
+$color-30: hsl($t-hue, 40%, 45%);
+$color-60: hsl($t-hue, 70%, 16%);
+@function color-shadow($alpha: .2) {
+    @return hsla($t-hue, 60%, 20%, $alpha);
+}
+
+@function length($multiplier: 1) {
+    @return $multiplier * 1cm;
+}
+
+.card {
+    display: inline-flex;
+    flex-direction: row;
+
+    background: $color-60;
+    border-radius: 3mm;
+    box-shadow: 1px 4px 8px color-shadow();
+
+    padding: 3mm;
+    cursor: pointer;
+
+    $avatar-curve: 2mm;
+    .body {
+        width: length(3);
+        word-wrap: break-word;
+
+        .avatar {
+            height: length(4);
+            background-size: cover;
+            background-position: center;
+            border-radius: $avatar-curve;
+
+            &[aria-nodp]::after {
+                content: attr(aria-nodp);
+                font-size: length(1.5);
+                color: aliceblue;
+                transform: scaleX(.85);
+
+                position: absolute;
+                inset: 50% auto auto 50%;
+                transform: translate(-50%, -50%);
+            }
+        }
+        &:not(:last-child) {
+            .avatar {
+                border-radius: $avatar-curve 0 0 $avatar-curve;
+            }
+        }
+        &:not(:first-child) {
+            .avatar {
+                border-radius: 0 $avatar-curve $avatar-curve 0;
+            }
+        }
+
+        .names {
+            display: flex;
+            flex-direction: column;
+            color: $color-10;
+
+            margin-top: 1mm;
+
+            .name {
+                font-weight: 300;
+                font-size: 11pt;
+            }
+            .nickname {
+                font-weight: 400;
+                font-size: 8.5pt;
+                letter-spacing: .5px;
+                color: hsl(145, 60%, 70%);
+            }
+        }
+
+        .footnotes {
+            display: flex;
+            flex-direction: row;
+            gap: 2px;
+
+            font-weight: 500;
+            font-size: 7pt;
+            color: $color-30;
+
+            label:not(:last-child)::after {
+                content: ",";
+            }
+        }
+    }
+}
+
+body {
+    display: flex;
+    flex-direction: row;
+    flex-wrap: nowrap;
+    overflow: auto;
+    
+    $gap: 12mm;
+    margin: $gap 0;
+
+    .block {
+        display: inline-flex;
+        flex-direction: row;
+        flex-wrap: nowrap;
+        align-items: center;
+        gap: $gap;
+
+        &.parent {
+            .row.them {
+                align-items: flex-end;
+            }
+        }
+        &.kids {
+            flex-direction: row-reverse;
+
+            .row.them {
+                align-items: flex-start;
+            }
+        }
+    }
+
+    .row.them {
+        display: inline-flex;
+        flex-direction: column;
+        gap: $gap;
+    }
+}
