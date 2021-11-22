@@ -77,11 +77,136 @@ const family = {
     },
     amulya: {
         name: 'Amulya Charan Mondal',
+        /* TODO: boromamar naam ki thik? chotomamar e ba naam ki? choto mamir? */
         kids: ['biswanath', 'doli', 'sandhya', 'chotomama', 'ratna'],
         spouse: {
             id: 'kamala',
             name: 'Kamala Rani Mondal'
         }
+    },
+    biswanath: {
+        name: 'Biswanath Singha',
+        parent: 'kamala',
+        kids: ['bikram', 'hasi'],
+        spouse: {
+            id: 'santana',
+            name: 'Santana Singha'
+        }
+    },
+    bikram: {
+        name: 'Bikram Singha',
+        parent: 'biswanath',
+        kids: ['shreyashi', 'tanisha'],
+        spouse: {
+            id: 'mousona',
+            name: 'Mousona Singha'
+        }
+    },
+    shreyashi: {
+        gender: 'Female',
+        name: 'Shreyashi Singha',
+        nickname: 'Boni',
+        parent: 'bikram'
+    },
+    tanisha: {
+        gender: 'Female',
+        name: 'Tanisha Singha',
+        nickname: 'Jayatree',
+        parent: 'bikram'
+    },
+    baban: {
+        name: 'Baban',
+        spouse: {
+            id: 'hasi',
+            name: 'Hasi',
+            parent: 'biswanath'
+        }
+    },
+    dilip: {
+        name: 'Dilip Das',
+        kids: ['pinki', 'tusi', 'amit'],
+        spouse: {
+            id: 'doli',
+            name: 'Doli Das',
+            parent: 'kamala'
+        }
+    },
+    raja: {
+        name: 'Raja Sarkar',
+        kids: ['rittika', 'priyankshu'],
+        spouse: {
+            id: 'pinki',
+            name: 'Pinki Sarkar',
+            parent: 'dilip'
+        }
+    },
+    rittika: {
+        gender: 'Female',
+        name: 'Rittika Sarkar',
+        nickname: 'Gungun',
+        parent: 'raja'
+    },
+    priyankshu: {
+        name: 'Priyankshu Sarkar',
+        nickname: 'Shreyan',
+        parent: 'raja'
+    },
+    subhamay: {
+        name: 'Subhamay Dutta',
+        nickname: 'Appai',
+        kids: ['sounak', 'sunvi'],
+        spouse: {
+            id: 'tusi',
+            name: 'Tusi Dutta',
+            parent: 'dilip'
+        }
+    },
+    sounak: {
+        name: "Sounak Dutta",
+        nickname: "Ayan",
+        parent: "subhamay",
+        life: "Student"
+    },
+    sunvi: {
+        gender: "Female",
+        name: "Sunvi Dutta",
+        nickname: "Rai",
+        parent: "subhamay",
+        life: "Student"
+    },
+    amit: {
+        name: 'Amit Das',
+        parent: 'dilip',
+        kids: ['newborn|2021'],
+        spouse: {
+            id: 'gouri',
+            name: 'Gouri Das'
+        }
+    },
+    biswanathmaitra: {
+        name: 'Biswanath Maitra',
+        kids: ['pappa', 'appu'], // TODO: certificate names please
+        spouse: {
+            id: 'sandhya',
+            name: 'Sandhya Maitra',
+            parent: 'kamala'
+        }
+    },
+    pappa: {
+        name: 'Pappa Maitra',
+        nickname: 'pappa',
+        parent: 'biswanathmaitra',
+        kids: [], // TODO: there's a boy
+        spouse: {
+            id: 'lovely',
+            name: 'Lovely Maitra'
+        }
+    },
+    appu: {
+        name: 'Appu Maitra',
+        nickname: 'Appu',
+        parent: 'biswanathmaitra',
+        // spouse: {} TODO: boudir naam ta jante hobe
     },
     bhupal: {
         name: 'Bhupal Kanti Bose',
