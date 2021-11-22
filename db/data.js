@@ -29,7 +29,8 @@ const family = {
         spouse: {
             id: 'manoroma',
             name: 'Manoroma Biswas'
-        }
+        },
+        life: 'Retired'
     },
     sandeep: {
         name: 'Sandeep Biswas',
@@ -37,7 +38,8 @@ const family = {
         parent: 'sunil',
         spouse: {
             id: 'paromita',
-            name: 'Paromita Mondal Biswas'
+            name: 'Paromita Mondal Biswas',
+            life: 'Mahendi'
         }
     },
     prasenjit: {
@@ -56,7 +58,8 @@ const family = {
             id: 'ratna',
             name: 'Ratna Biswas',
             parent: 'amulya'
-        }
+        },
+        life: 'Retired'
     },
     arindam: {
         name: 'Arindam Biswas',
@@ -99,7 +102,8 @@ const family = {
         kids: ['jibon', 'bapi', 'tabbu', 'chobi', 'rubi', 'mamoni'],
         spouse: {
             id: 'munu',
-            name: 'Munu Mitra'
+            name: 'Munu Mitra',
+            late: true
         },
         late: true
     },
@@ -286,15 +290,15 @@ const family = {
     biswanathmaitra: {
         name: 'Biswanath Maitra',
         nickname: 'Pradip',
-        kids: ['siddharth', 'rahul'],
+        kids: ['siddhartha', 'rahul'],
         spouse: {
             id: 'sandhya',
             name: 'Sandhya Maitra',
             parent: 'kamala'
         }
     },
-    siddharth: {
-        name: 'Siddharth Maitra',
+    siddhartha: {
+        name: 'Siddhartha Maitra',
         nickname: 'Pappa',
         parent: 'biswanathmaitra',
         kids: [], // TODO: there's a boy
@@ -392,7 +396,8 @@ const family = {
         spouse: {
             id: 'anita',
             name: 'Anita Biswas'
-        }
+        },
+        life: 'Akhil Pan Ghar'
     },
     sanu: {
         name: 'Sanu Biswas',
