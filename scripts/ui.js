@@ -73,6 +73,17 @@ function initializeUI() {
         search: {
             input: "#search".node(),
             clear: "#clear-search".node(),
+            mode: (() => {
+                const icons = { search: 'search', connect: 'cable' };
+                const modes = { search: 'search', cable: 'connect' };
+                const button = "#search-mode".node()
+                const icon = "span".node(button);
+                return {
+                    button,
+                    change: mode => icon.innerHTML = icons[mode],
+                    current: () => modes[icon.innerText]
+                }
+            })(),
             results: (() => {
                 const container = ".search-results".node();
                 const pillOfLink = ({id, name, nickname, late}) => {

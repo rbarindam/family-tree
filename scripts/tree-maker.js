@@ -59,6 +59,12 @@ const enableSearch = () => {
             ui.search.input.focus();
         }
     });
+    ui.search.mode.button.addEventListener('click', (() => {
+        const modeFlip = { search: 'connect', connect: 'search' };
+        return () => {
+            ui.search.mode.change( modeFlip[ui.search.mode.current()] );
+        }
+    })());
     ui.search.input.addEventListener('input', function() {
         const query = this.value;
         ui.search.results.reset();
