@@ -69,11 +69,18 @@ function initializeUI() {
 
         search: {
             input: "#search".node(),
+            clear: "#clear-search".node(),
             results: (() => {
                 const container = ".search-results".node();
+                const pillOfLink = ({id, name, nickname, late}) => {
+                    nickname = (nickname && `<span class="nickname"> / ${nickname}</span>`) || '';
+                    if( late ) name = 'Lt. ' + name;
+                    return `<a href="?focus=${id}">${name}${nickname}</a>`
+                }
                 return {
                     reset: () => container.innerHTML = "",
-                    add: ({id, name}) => container.innerHTML += `<a href="?focus=${id}">${name}</a>`
+                    add: (details) => container.innerHTML += pillOfLink(details),
+                    clickDefault: () => "a:link".node(container).click()
                 }
             })()
         }

@@ -130,7 +130,7 @@ $color-60: hsl($t-hue, 70%, 16%);
         #search {
             all: unset;
             box-sizing: border-box;
-            padding: 3mm 6mm calc(3mm + 2pt) 12mm;
+            padding: 3mm 12mm calc(3mm + 2pt) 12mm;
             width: 45vw;
 
             @include mobile {
@@ -140,11 +140,23 @@ $color-60: hsl($t-hue, 70%, 16%);
             @include pill;
             color: $text-color;
 
-            + [for="search"] {
+            ~ [for="search"] {
                 position: absolute;
                 top: calc(3mm + 1pt); left: 4mm;
 
                 color: #727272;
+                cursor: pointer;
+
+                &#clear-search {
+                    left: unset;
+                    right: 4mm;
+                }
+            }
+
+            &:placeholder-shown {
+                ~ #clear-search {
+                    display: none;
+                }
             }
         }
     }
@@ -172,6 +184,10 @@ $color-60: hsl($t-hue, 70%, 16%);
             font-size: 9pt;
             padding: 2pt 7pt 3pt 7pt;
             @include pill;
+
+            .nickname {
+                filter: brightness(60%);
+            }
         }
     }
 }

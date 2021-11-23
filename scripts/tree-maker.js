@@ -21,13 +21,35 @@ const navigateTo = (id) => {
 }
 
 const enableSearch = () => {
+    const hotkeys = {
+        Find: 'F',
+        Escape: 27,
+        Enter: 13
+    }
+
+    window.addEventListener('keyup', event => {
+        if( event.ctrlKey && event.shiftKey && event.key == hotkeys.Find ) {
+            ui.search.input.focus();
+        }
+    });
     ui.search.input.addEventListener('input', function() {
         const query = this.value;
         ui.search.results.reset();
-        if( query?.length > 2 ) {
-            data.byName(query.toLowerCase())
+        if( query?.length >= 2 ) {
+            data.byName(query)
             .limit(10)
-            .forEach(idname => ui.search.results.add(idname));
+            .forEach(person => ui.search.results.add(person));
         }
+    });
+    ui.search.input.addEventListener('keyup', event => {
+        if( event.keyCode == hotkeys.Escape ) {
+            ui.search.clear.click();
+        } else if( event.keyCode == hotkeys.Enter ) {
+            ui.search.results.clickDefault();
+        }
+    });
+    ui.search.clear.addEventListener('click', function() {
+        ui.search.input.value = "";
+        ui.search.results.reset();
     });
 }

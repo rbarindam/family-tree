@@ -337,14 +337,6 @@ const family = {
         nickname: 'kalu',
         parent: 'sushanta'
     },
-    bhupal: {
-        name: 'Bhupal Kanti Bose',
-        kids: ['anamika'],
-        spouse: {
-            id: 'chitra',
-            name: 'Chitra Bose'
-        }
-    },
     gouranga: {
         name: 'Gouranga Sarkar',
         kids: ['mona', 'sujata'],
@@ -428,14 +420,41 @@ const family = {
             id: 'pampa',
             name: 'Pampa Biswas'
         }
+    },
+    bhupal: {
+        name: 'Bhupal Kanti Bose',
+        kids: ['anamika'],
+        spouse: {
+            id: 'chitra',
+            name: 'Chitra Bose'
+        }
+    },
+    tushar: {
+        name: 'Tushar Kanti Bose',
+        nickname: 'Nono',
+        kids: ['tanmoy'],
+        spouse: {
+            id: 'manju',
+            name: 'Manju Bose'
+        }
+    },
+    tanmoy: {
+        name: 'Tanmoy Bose',
+        parent: 'tushar'
+    },
+    ujjalpaul: {
+        name: 'Ujjal Pal',
     }
 };
 
 const checkId = (() => {
     const _ids = new Set();
+    let alertUser = () => alert('Duplicate IDs found.\nCheck logs for details.');
     return (id) => {
         if( _ids.has(id) ) {
             console.error('Duplicate ID: ' + id);
+            alertUser();
+            alertUser = () => {};
         } else {
             _ids.add(id);
         }
@@ -443,19 +462,30 @@ const checkId = (() => {
 });
 
 const spouses = {};
-const idNames = [];
+const nameIndex = [];
 
-const indexIdName = (self, id) => {
-    id = id || self.id;
-    checkId(id);
-    idNames.push({
-        id,
-        name: self.name,
-        nickname: self.nickname,
-        nameLower: self.name.toLowerCase(),
-        nicknameLower: self.nickname?.toLowerCase()
-    });
-}
+const indexIdName = (() => {
+    const isMatch = (query, property) => property.includes(query);
+    const bothMatches = (name, nickname) => {
+        return (query) => isMatch(query, name) || isMatch(query, nickname);
+    };
+    const onlyMatches = (name) => {
+        return (query) => isMatch(query, name);
+    };
+
+    return (self, id) => {
+        id = id || self.id;
+        checkId(id);
+    
+        const name = self.name.toLowerCase();
+        const nickname = self.nickname?.toLowerCase();
+    
+        nameIndex.push({
+            check: nickname ? bothMatches(name, nickname) : onlyMatches(name),
+            person: self
+        });
+    }
+})();
 
 (function createIndexes() {
     Object.entries(family).forEach(([id, details]) => {
@@ -471,7 +501,10 @@ var data = {
     focus: location.search.replace(/\?focus=([a-zA-Z]+)?$/, "$1") || 'gopalmajhi',
     byId: (id) => id && (family[id] || (spouses[id] && family[spouses[id]])),
     trueSelf: (id) => family[id] ? family[id] : data.byId(id).spouse,
-    byName: (name) => idNames.filter(idname => idname.nameLower.includes(name) || idname.nicknameLower?.includes(name))
+    byName: (query) => {
+        query = query.toLowerCase();
+        return nameIndex.filter(e => e.check(query)).map(e => e.person);
+    }
 };
 
 (function _preprocess() {
