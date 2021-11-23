@@ -124,13 +124,13 @@ $color-60: hsl($t-hue, 70%, 16%);
 }
 
 .menubar {
-    margin: 2mm 5mm;
+    margin: 3mm 12mm;
     height: 21mm;
 
     display: flex;
     flex-direction: row;
     align-items: flex-start;
-    gap: 1cm;
+    gap: 7mm;
 
     $text-color: #c0c0c0;
     .searchbar {
