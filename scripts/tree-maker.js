@@ -5,8 +5,9 @@ window.onload = () => {
     "#tree".node().innerHTML = parents + kids;
 
     ui.loadAvatars();
-    ui.connect();
     ui.glow(data.focus);
+    ui.spaceOut();
+    ui.connect();
 
     enableNavigator();
     enableSearch();

@@ -69,6 +69,16 @@ function initializeUI() {
         glow: (id) => {
             `#${id}`.node().parentElement.classList.add('is-focus');
         },
+        spaceOut: () => {
+            const limit = 4;
+            const perKidSpace = 5;
+            '.block.kids .row.them'.nodes().forEach(row => {
+                const kidsCount = row.childElementCount;
+                if( kidsCount > limit ) {
+                    row.style['margin-left'] = `${(kidsCount - limit) * perKidSpace}mm`;
+                }
+            })
+        },
 
         search: {
             input: "#search".node(),

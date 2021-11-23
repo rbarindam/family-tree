@@ -26,6 +26,10 @@ $color-60: hsl($t-hue, 70%, 16%);
     }
 }
 
+label {
+    cursor: inherit;
+}
+
 .card {
     display: inline-flex;
     flex-direction: row;
