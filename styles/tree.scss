@@ -110,7 +110,7 @@ $color-60: hsl($t-hue, 70%, 16%);
 @mixin pill {
     background: #212121;
     border: solid 1px #181818;
-    border-radius: 99in;
+    border-radius: 2mm;
     box-shadow: 1px 2px 4px rgba(21, 21, 21, .5);
 
     transition: all 120ms ease;
@@ -120,22 +120,21 @@ $color-60: hsl($t-hue, 70%, 16%);
 }
 
 .menubar {
-    margin: 2mm 5mm 0 5mm;
+    margin: 2mm 5mm;
+    height: 21mm;
+
+    display: flex;
+    flex-direction: row;
+    align-items: flex-start;
+    gap: 1cm;
 
     $text-color: #c0c0c0;
     .searchbar {
-        display: inline-block;
-        left: 50%; transform: translateX(-50%);
-
         #search {
             all: unset;
             box-sizing: border-box;
             padding: 3mm 12mm calc(3mm + 2pt) 12mm;
-            width: 45vw;
-
-            @include mobile {
-                width: 100%;
-            }
+            width: 5in;
 
             @include pill;
             color: $text-color;
@@ -164,16 +163,12 @@ $color-60: hsl($t-hue, 70%, 16%);
     .search-results {
         display: flex;
         flex-direction: row;
-        justify-content: center;
+        justify-content: flex-start;
         flex-wrap: wrap;
         gap: 2mm;
 
         @include mobile {
             justify-content: flex-start;
-        }
-
-        &:not(:empty) {
-            margin-top: 3mm;
         }
 
         a:link, a:visited, a:focus {
@@ -182,7 +177,7 @@ $color-60: hsl($t-hue, 70%, 16%);
 
             color: $text-color;
             font-size: 9pt;
-            padding: 2pt 7pt 3pt 7pt;
+            padding: 2pt 7pt;
             @include pill;
 
             .nickname {
@@ -198,7 +193,7 @@ $color-60: hsl($t-hue, 70%, 16%);
     flex-wrap: nowrap;
     
     $gap: 12mm;
-    padding: $gap 0;
+    padding-bottom: $gap;
 
     .block {
         display: inline-flex;

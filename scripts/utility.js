@@ -27,9 +27,12 @@ String.prototype.template = function(container = document) {
 String.prototype.person = function() {
     return data.byId(this);
 }
+Math.randomIndex = (length) => {
+    return Math.floor(Math.random() * length);
+}
 Math.randomInt = (min, max) => {
     let range = ++max - min;
-    return Math.floor(Math.random() * range) + min;
+    return Math.randomIndex(range) + min;
 }
 Array.prototype.distinct = function() {
     return [...new Set(this)];
@@ -37,8 +40,18 @@ Array.prototype.distinct = function() {
 Array.prototype.flatten = function() {
     return this.join('');
 }
+Array.prototype.first = function() {
+    return this.length > 0 ? this[0] : undefined;
+}
+Array.prototype.remove = function(index) {
+    return this.splice(index, 1).first();
+}
 Array.prototype.limit = function(limit) {
     return this.slice(0, limit);
+}
+Array.prototype.shuffle = function() {
+    const removeRandom = () => this.remove(Math.randomIndex(this.length));
+    return Array.from({length: this.length}, removeRandom);
 }
 Object.isNull = t => !t;
 Object.notNull = t => !Object.isNull(t);
