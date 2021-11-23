@@ -66,6 +66,9 @@ function initializeUI() {
                 })
             }
         })(),
+        glow: (id) => {
+            `#${id}`.node().parentElement.classList.add('is-focus');
+        },
 
         search: {
             input: "#search".node(),

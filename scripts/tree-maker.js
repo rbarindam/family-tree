@@ -6,6 +6,7 @@ window.onload = () => {
 
     ui.loadAvatars();
     ui.connect();
+    ui.glow(data.focus);
 
     enableNavigator();
     enableSearch();
