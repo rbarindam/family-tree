@@ -35,7 +35,7 @@ $color-60: hsl($t-hue, 70%, 16%);
     box-shadow: 1px 4px 8px color-shadow();
 
     &.is-focus {
-        box-shadow: 1px 2px 24px hsla($t-hue, 50%, 76%, .4);
+        box-shadow: 1px 2px 32px hsla($t-hue, 90%, 76%, .4);
     }
 
     padding: 3mm;
