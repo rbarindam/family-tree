@@ -1,7 +1,7 @@
 const people = [{
     id: 'gopalmajhi',
     name: 'Gopal Majhi',
-    kids: ['', '', 'chandramohan'],
+    kids: ['chandramohan'],
     late: true
 }, {
     id: 'chandramohan',
