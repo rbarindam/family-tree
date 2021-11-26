@@ -499,7 +499,7 @@ const people = [{
     name: 'Rahul Maitra',
     nickname: 'Appu',
     parent: 'biswanathmaitra',
-    spouse: { //TODO: boudir naam ta jante hobe
+    spouse: {
         id: 'debjani',
         name: 'Debjani Mahapatra'
     }
