@@ -114,8 +114,16 @@ const people = [{
     id: 'suman',
     name: 'Suman Biswas',
     parent: 'deben',
-    kids: [],
-    life: 'Married, 1 Daughter'
+    kids: ['sumandaughter'],
+    spouse: {
+        id: 'sumanwife',
+        name: 'Unknown'
+    }
+}, {
+    gender: 'Female',
+    id: 'sumandaughter',
+    name: 'Unknown',
+    parent: 'suman'
 }, {
     id: 'sameer',
     name: 'Sameer Biswas',
@@ -335,16 +343,17 @@ const people = [{
     late: true
 }, {
     id: 'prafulla',
-    name: 'Prafulla',
+    name: 'Prafulla Kar',
     parent: 'amulya',
-    kids: ['pradip', 'runu', 'jhunu', 'bacchu'],
+    kids: ['pradip', 'runu', 'jhunu', 'satyajit'],
     spouse: {
         id: 'jyotshna',
-        name: 'Jyotshna'
-    }
+        name: 'Jyotshna Kar'
+    },
+    life: 'Assam'
 }, {
     id: 'pradip',
-    name: 'Pradip',
+    name: 'Pradip Kar',
     parent: 'prafulla'
 }, {
     id: 'runu',
@@ -357,8 +366,9 @@ const people = [{
     name: 'Jhunu',
     parent: 'prafulla'
 }, {
-    id: 'bacchu',
-    name: 'Bacchu',
+    id: 'satyajit',
+    name: 'Satyajit Kar',
+    nickname: 'Bacchu',
     parent: 'prafulla'
 }, {
     id: 'biswanath',
@@ -372,6 +382,7 @@ const people = [{
 }, {
     id: 'bikram',
     name: 'Bikram Singha',
+    nickname: 'Bubai',
     parent: 'biswanath',
     kids: ['shreyashi', 'tanisha'],
     spouse: {
@@ -388,14 +399,14 @@ const people = [{
     id: 'tanisha',
     gender: 'Female',
     name: 'Tanisha Singha',
-    nickname: 'Jayatree',
+    nickname: 'Jayati',
     parent: 'bikram'
 }, {
     id: 'baban',
-    name: 'Baban',
+    name: 'Baban Karmakar',
     spouse: {
         id: 'hasi',
-        name: 'Hasi',
+        name: 'Hasi Karmakar',
         parent: 'biswanath'
     }
 }, {
@@ -474,17 +485,24 @@ const people = [{
     name: 'Siddhartha Maitra',
     nickname: 'Pappa',
     parent: 'biswanathmaitra',
-    kids: [], // TODO: there's a boy
+    kids: ['pappaboy'], // TODO: there's a boy
     spouse: {
         id: 'lovely',
         name: 'Lovely Maitra'
     }
 }, {
+    id: 'pappaboy',
+    name: 'Unknown',
+    parent: 'siddhartha',
+}, {
     id: 'rahul',
     name: 'Rahul Maitra',
     nickname: 'Appu',
     parent: 'biswanathmaitra',
-    // spouse: {} TODO: boudir naam ta jante hobe
+    spouse: { //TODO: boudir naam ta jante hobe
+        id: 'appurbou',
+        name: 'Unknown'
+    }
 }, {
     id: 'sushanta',
     name: 'Sushanta Singha',
@@ -507,7 +525,7 @@ const people = [{
 }, {
     id: 'ujjal',
     name: 'Ujjal Singha',
-    nickname: 'kalu',
+    nickname: 'Kalu',
     parent: 'sushanta'
 }, {
     id: 'gouranga',
