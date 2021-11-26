@@ -1,14 +1,187 @@
 const people = [{
     id: 'gopalmajhi',
     name: 'Gopal Majhi',
-    kids: ['someone', 'someone', 'chandramohan'],
+    kids: ['', '', 'chandramohan'],
     late: true
 }, {
     id: 'chandramohan',
     name: 'Chandra Mohan Biswas',
     parent: 'gopalmajhi',
-    kids: ['harinanda'],
+    kids: ['harinanda', 'kalipadabiswas', 'pagaldasi', 'deben', 'harishchandra'],
     late: true
+}, {
+    id: 'kalipadabiswas',
+    name: 'Kalipada Biswas',
+    parent: 'chandramohan',
+    kids: ['anjala', 'chanchala', 'dulal', 'nani', 'shyamal'],
+    spouse: {
+        id: 'shobharani',
+        name: 'Shobha Rani Biswas',
+        late: true
+    },
+    late: true
+}, {
+    id: 'madhulal',
+    name: 'Madhulal Sarkar',
+    kids: ['tapas'],
+    spouse: {
+        id: 'anjala',
+        name: 'Anjala Sarkar',
+        parent: 'kalipadabiswas'
+    },
+    life: '+1 Daughter'
+}, {
+    id: 'tapas',
+    name: 'Tapas Sarkar',
+    life: 'Married'
+}, {
+    id: 'gobindo',
+    name: 'Gobindo Sarkar',
+    kids: ['mampi'],
+    spouse: {
+        id: 'chanchala',
+        name: 'Chanchala Sarkar',
+        parent: 'kalipadabiswas'
+    },
+    life: '+1 Son'
+}, {
+    gender: 'Female',
+    id: 'mampi',
+    name: 'Mampi Biswas',
+    parent: 'gobindo'
+}, {
+    id: 'dulal',
+    name: 'Dulal Biswas',
+    parent: 'kalipadabiswas',
+    late: true
+}, {
+    id: 'nani',
+    name: 'Nani Gopal Biswas',
+    parent: 'kalipadabiswas',
+    kids: ['niloy', 'tatai'],
+    spouse: {
+        id: 'shikha',
+        name: 'Shikha Biswas'
+    }
+}, {
+    id: 'niloy',
+    name: 'Niloy Biswas',
+    parent: 'nani'
+}, {
+    id: 'tatai',
+    name: 'Tatai Biswas',
+    nickname: 'Tatai',
+    parent: 'nani'
+}, {
+    id: 'shyamal',
+    name: 'Shyamal Biswas',
+    parent: 'kalipadabiswas',
+    late: true
+}, {
+    id: 'rakesh',
+    name: 'Ramesh Sarkar',
+    kids: ['bhalobasa', 'shyamalsarkar', 'amalsarkar'],
+    spouse: {
+        id: 'pagaldasi',
+        name: 'Pagaldasi Sarkar',
+        parent: 'chandramohan'
+    },
+    life: '+1 Son'
+}, {
+    id: 'bhalobasa',
+    name: 'Bhalobasa',
+    parent: 'rakesh'
+}, {
+    id: 'shyamalsarkar',
+    name: 'Shyamal Sarkar',
+    parent: 'rakesh'
+}, {
+    id: 'amalsarkar',
+    name: 'Amal Sarkar',
+    parent: 'rakesh'
+}, {
+    id: 'deben',
+    name: 'Deben Biswas',
+    parent: 'chandramohan',
+    kids: ['suman', 'pinkisarkar', 'sameer', 'sanjib'],
+    spouse: {
+        id: 'pushpa',
+        name: 'Pushpa Biswas',
+        late: true
+    },
+    late: true
+}, {
+    id: 'suman',
+    name: 'Suman Biswas',
+    parent: 'deben',
+    kids: [],
+    life: 'Married, 1 Daughter'
+}, {
+    id: 'sameer',
+    name: 'Sameer Biswas',
+    parent: 'deben',
+    kids: ['pritam'],
+    spouse: {
+        id: 'priyanka',
+        name: 'Priyanka Biswas'
+    }
+}, {
+    id: 'pritam',
+    name: 'Pritam Biswas',
+    parent: 'sameer'
+}, {
+    id: 'gobindosarkar',
+    name: 'Gobindo Sarkar',
+    spouse: {
+        id: 'pinkisarkar',
+        name: 'Pinki Sarkar',
+        parent: 'deben'
+    }
+}, {
+    id: 'sanjib',
+    name: 'Sanjib Biswas',
+    nickname: 'Patal',
+    parent: 'deben',
+    kids: [],
+    spouse: {
+        id: 'shiuli',
+        name: 'Shiuli Biswas'
+    },
+    life: '1 Son'
+}, {
+    id: 'harishchandra',
+    name: 'Harishchandra Biswas',
+    parent: 'chandramohan',
+    kids: ['jhuma', 'rumpa', 'anwesha'],
+    spouse: {
+        id: 'pratima',
+        name: 'Pratima Biswas',
+        nickname: 'Bengi'
+    },
+    late: true
+}, {
+    id: 'kartik',
+    name: 'Karthik',
+    spouse: {
+        id: 'jhuma',
+        name: 'Jhuma',
+        nickname: 'Chumki',
+        parent: 'harishchandra'
+    }
+}, {
+    id: 'rumpahusband',
+    name: 'Unknown',
+    spouse: {
+        id: 'rumpa',
+        name: 'Rumpa',
+        nickname: 'Jhilik',
+        parent: 'harishchandra'
+    }
+}, {
+    id: 'anwesha',
+    name: 'Anwesha Biswas',
+    nickname: 'Chulu',
+    parent: 'harishchandra'
 }, {
     id: 'harinanda',
     name: 'Harinanda Biswas',
@@ -347,38 +520,43 @@ const people = [{
     }
 }, {
     id: 'mona',
-    name: 'Mona',
+    name: 'Sajal Sarkar',
+    nickname: 'Mona',
     parent: 'gouranga',
     late: true
 },
 /* TODO: sujata's husband name, surname & probably names of parent-in-laws */
 {
-    id: 'sujata',
-    gender: 'Female',
-    name: 'Sujata',
+    id: 'sandeepsharma',
+    name: 'Sandeep Deb Sharma',
+    nickname: 'Raja',
     kids: ['shan'],
-    parent: 'gouranga'
+    spouse: {
+        id: 'sujata',
+        name: 'Sujata Deb Sharma',
+        parent: 'gouranga'
+    }
 }, {
     id: 'shan',
-    name: 'Shan',
+    name: 'Shan Deb Sharma',
+    nickname: 'Shan',
     parent: 'sujata'
 },
-/* TODO: surname */
 {
     id: 'nidhir',
-    name: 'Nidhir',
+    name: 'Nidhir Mondal',
     kids: ['rina'],
     spouse: {
         id: 'tara',
-        name: 'Tara',
+        name: 'Tara Mondal',
         parent: 'harinanda'
     }
 }, {
     id: 'rana',
-    name: 'Rana',
+    name: 'Rana Das',
     spouse: {
         id: 'rina',
-        name: 'Rina',
+        name: 'Rina Das',
         nickname: 'Nipa',
         parent: 'nidhir'
     }
