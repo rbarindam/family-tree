@@ -22,7 +22,7 @@ String.prototype.nodes = function(container = document) {
     return container.querySelectorAll(this);
 }
 String.prototype.template = function(container = document) {
-    return this.node(container).innerHTML;
+    return this.node(container)?.innerHTML;
 }
 String.prototype.person = function() {
     return data.byId(this);
@@ -34,17 +34,27 @@ Math.randomInt = (min, max) => {
     let range = ++max - min;
     return Math.randomIndex(range) + min;
 }
+Array.prototype.insert = function(item) {
+    this.push(item);
+    return this;
+}
 Array.prototype.distinct = function() {
     return [...new Set(this)];
 }
 Array.prototype.flatten = function() {
     return this.join('');
 }
+Array.prototype.stretch = function() {
+    return this.filter(Object.notNull).flatMap(Object.self);
+}
 Array.prototype.first = function() {
     return this.length > 0 ? this[0] : undefined;
 }
 Array.prototype.remove = function(index) {
     return this.splice(index, 1).first();
+}
+Array.prototype.drop = function(set) {
+    return this.filter(t => !set.has(t));
 }
 Array.prototype.limit = function(limit) {
     return this.slice(0, limit);
@@ -53,6 +63,15 @@ Array.prototype.shuffle = function() {
     const removeRandom = () => this.remove(Math.randomIndex(this.length));
     return Array.from({length: this.length}, removeRandom);
 }
+Array.prototype.index = function(keyMapper, valueMapper = t => t) {
+    if( !keyMapper && !(keyMapper instanceof Function) ) throw 'Required Function: KeyMapper';
+    if( !valueMapper && !(valueMapper instanceof Function) ) throw 'Required Function: ValueMapper';
+
+    const map = {};
+    this.forEach(t => map[keyMapper(t)] = valueMapper(t));
+    return map;
+}
+Object.self = t => t;
 Object.isNull = t => !t;
 Object.notNull = t => !Object.isNull(t);
 Object.randomColor = () => `hsl(${Math.randomInt(0, 360)}, ${Math.randomInt(30, 50)}%, ${Math.randomInt(30, 50)}%)`;
@@ -64,4 +83,76 @@ Element.prototype.attr = function(attribute, newValue = null) {
     }
 
     return oldValue;
+}
+
+location.parameter = (() => {
+    const parameters = location.search.replace(/^\?/, '').split(/&/).map(p => p.split(/=/)).index(t => t[0], t => t[1]);
+    return field => parameters[field];
+})();
+
+function enableSearch(search, initial) {
+    const hotkeys = {
+        Find: 'F',
+        Escape: 27,
+        Enter: 13
+    };
+
+    const putSlow = (() => {
+        let timerId;
+
+        const clearTimer = () => {
+            timerId && clearInterval(timerId);
+            timerId = null;
+        }
+
+        const sequence = (results) => {
+            let index = 0;
+            return {
+                hasNext: () => index < results.length,
+                next: () => results[index++]
+            };
+        }
+
+        return (results, delay = 40) => {
+            clearTimer();
+            if( results?.length ) {
+                const queue = sequence(results);
+                timerId = setInterval(() => queue.hasNext() ? search.results.add(queue.next()) : clearTimer(), delay);
+            }
+        }
+    })();
+
+    window.addEventListener('keyup', event => {
+        if( event.target == search.input && event.ctrlKey && event.shiftKey && event.key == hotkeys.Find ) {
+            search.input.focus();
+        }
+    });
+    search.input.addEventListener('input', function() {
+        const query = this.value;
+        search.results.reset();
+        if( query?.length >= 2 ) {
+            putSlow(data.byName(query).shuffle().limit(10), 0);
+        }
+    });
+    search.input.addEventListener('keydown', event => {
+        if( event.keyCode == hotkeys.Escape ) {
+            search.clear.click();
+        } else if( event.keyCode == hotkeys.Enter ) {
+            event.preventDefault();
+            search.results.clickDefault();
+        }
+    });
+    search.clear.addEventListener('click', function() {
+        search.input.value = "";
+        search.results.reset();
+        putSlow();
+    });
+
+    if( initial?.length ) {
+        search.input.value = initial;
+        search.input.dispatchEvent(new Event('input'));
+        setTimeout(() => {
+            search.input.dispatchEvent(new KeyboardEvent("keydown", {key: "Enter", keyCode: hotkeys.Enter}));
+        }, 10);
+    }
 }

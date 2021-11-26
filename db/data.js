@@ -725,7 +725,7 @@ const indexIdName = (() => {
 })();
 
 var data = {
-    focus: location.search.replace(/\?focus=([a-zA-Z]+)?$/, "$1") || 'gopalmajhi',
+    focus: location.parameter('focus') || 'nikhil',
     byId: (id) => id && (family[id] || (spouses[id] && family[spouses[id]])),
     trueSelf: (id) => family[id] ? family[id] : data.byId(id).spouse,
     byName: (query) => {
