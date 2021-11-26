@@ -114,15 +114,16 @@ const people = [{
     id: 'suman',
     name: 'Suman Biswas',
     parent: 'deben',
-    kids: ['sumandaughter'],
+    kids: ['tuni'],
     spouse: {
         id: 'sumanwife',
         name: 'Unknown'
     }
 }, {
     gender: 'Female',
-    id: 'sumandaughter',
-    name: 'Unknown',
+    id: 'tuni',
+    name: 'Tuni',
+    nickname: 'Tuni',
     parent: 'suman'
 }, {
     id: 'sameer',
