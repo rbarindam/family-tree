@@ -500,8 +500,8 @@ const people = [{
     nickname: 'Appu',
     parent: 'biswanathmaitra',
     spouse: { //TODO: boudir naam ta jante hobe
-        id: 'appurbou',
-        name: 'Unknown'
+        id: 'debjani',
+        name: 'Debjani Mahapatra'
     }
 }, {
     id: 'sushanta',
