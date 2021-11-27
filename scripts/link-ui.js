@@ -112,7 +112,7 @@ function initializeUI() {
                         nickname = (nickname && `<span class="nickname"> / ${nickname}</span>`) || '';
                         if( late ) name = 'Lt. ' + name;
                         index++;
-                        return `<div class="option">
+                        return `<div class="option" title="${id}">
                             <input type="radio" name="${field}" id="${field}-${index}" value="${id}"/>
                             <label for="${field}-${index}">${name}${nickname}</label>
                         </div>`;
