@@ -120,6 +120,7 @@ function initializeUI() {
                     return {
                         reset: () => container.innerHTML = "",
                         add: (details) => container.innerHTML += pillOfLink(details),
+                        selectInput: (selector) => `.option ${selector}`.node(container),
                         clickDefault: () => "input".node(container).click()
                     }
                 })()

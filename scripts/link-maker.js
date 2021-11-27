@@ -71,6 +71,10 @@ const normalize = () => {
     }
 }
 
+const select = id => {
+    return (search) => search.results.selectInput(`[value=${id}]`).click();
+}
+
 window.onload = () => {
     initializeUI();
     const from = location.parameter('from') || 'nikhil';
@@ -83,8 +87,8 @@ window.onload = () => {
     ui.loadAvatars();
 
     focusTree();
-    enableSearch(ui.search("from"), links[from].name)
-    enableSearch(ui.search("to"), links[to].name)
+    enableSearch(ui.search("from"), links[from].name, select(from))
+    enableSearch(ui.search("to"), links[to].name, select(to))
 };
 
 focusTree = () => {

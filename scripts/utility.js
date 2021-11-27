@@ -194,7 +194,7 @@ var timer = {
     })()
 };
 
-function enableSearch(search, initial) {
+function enableSearch(search, initial, callback) {
     const hotkeys = {
         Find: 'F',
         Escape: 27,
@@ -255,8 +255,6 @@ function enableSearch(search, initial) {
     if( initial?.length ) {
         search.input.value = initial;
         search.input.dispatchEvent(new Event('input'));
-        setTimeout(() => {
-            search.input.dispatchEvent(new KeyboardEvent("keydown", {key: "Enter", keyCode: hotkeys.Enter}));
-        }, 10);
+        if( callback ) setTimeout(() => callback(search, initial), 10);
     }
 }
