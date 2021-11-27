@@ -40,7 +40,6 @@ label {
     transition: all 120ms ease-out;
 
     &:hover {
-        // z-index: 999;
         transform: scale(1.11) rotate(2deg);
         box-shadow: 1px 6px 12px hsla(56, 10%, 0%, 0.1);
     }

@@ -21,6 +21,19 @@ function initializeUI() {
                 HUSBAND: '#ff9f82', WIFE: '#ff8fc3',
                 SON: '#85bbf8', DAUGHTER: '#de8af3'
             };
+            const offset = (from, to, relation) => {
+                if( from.leftOf(to) ) {
+                    return [(relation.length * -10) - 20, -40];
+                } else if(to.below(from)) {
+                    if( to.left() < 500 ) {
+                        return [20, -40];
+                    } else {
+                        return [(relation.length * -10) - 20, -40];
+                    }
+                } else if( to.leftOf(from) ) {
+                    return [20, -40];
+                }
+            }
             
             return (from, to, relation) => {
                 const line = new LeaderLine(
@@ -29,7 +42,11 @@ function initializeUI() {
                         startPlug: 'square',
                         endPlug: 'arrow2',
                         dropShadow: { color: lineColors[relation], dx: 0, dy: 0, blur: 12, opacity: .4 },
-                        middleLabel: LeaderLine.captionLabel(relation, {outlineColor: 'hsla(30, 20%, 10%, .7)'})
+                        endLabel: LeaderLine.captionLabel(relation, {
+                            outlineColor: 'hsla(30, 20%, 10%, .7)',
+                            offset: offset(from, to, relation)
+                        }),
+                        path: 'magnet'
                     }
                 );
                 [from, to].forEach(node => node.attachLine(line));

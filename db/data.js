@@ -467,11 +467,17 @@ const people = [{
     id: 'amit',
     name: 'Amit Das',
     parent: 'dilip',
-    kids: ['newborn|2021'],
+    kids: ['samriddhi'],
     spouse: {
         id: 'gouri',
         name: 'Gouri Das'
     }
+}, {
+    gender: 'Female',
+    id: 'samriddhi',
+    name: 'Samriddhi Das',
+    nickname: 'Gini',
+    parent: 'amit'
 }, {
     id: 'biswanathmaitra',
     name: 'Biswanath Maitra',

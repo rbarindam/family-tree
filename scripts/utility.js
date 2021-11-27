@@ -125,6 +125,21 @@ Element.prototype.parent = function(selector = '*') {
 Element.prototype.top = function() {
     return this.getBoundingClientRect().top;
 }
+Element.prototype.bottom = function() {
+    return this.getBoundingClientRect().bottom;
+}
+Element.prototype.left = function() {
+    return this.getBoundingClientRect().left;
+}
+Element.prototype.right = function() {
+    return this.getBoundingClientRect().right;
+}
+Element.prototype.leftOf = function(other) {
+    return this.right() < other.left();
+}
+Element.prototype.below = function(other) {
+    return this.top() > other.bottom();
+}
 Element.prototype.attachLine = function(line) {
     let _timer = () => {};
     ['mouseenter', 'mouseleave'].forEach(event => {

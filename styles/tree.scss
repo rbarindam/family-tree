@@ -18,6 +18,22 @@
     }
 }
 
+.app-links {
+    position: fixed;
+    top: 3mm; right: 3mm;
+
+    a:link, a:visited, a:focus {
+        all: unset;
+        cursor: pointer;
+
+        color: #c0c0c0;
+
+        &.family-link {
+            border-radius: 0 0 0 100%;
+        }
+    }
+}
+
 #tree {
     display: flex;
     flex-direction: row;
