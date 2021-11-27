@@ -145,7 +145,7 @@ label {
 
     $text-color: #c0c0c0;
     .searchbar {
-        #search {
+        .searchbox {
             all: unset;
             box-sizing: border-box;
             padding: 3mm 12mm calc(3mm + 2pt) 12mm;
@@ -154,7 +154,7 @@ label {
             @include pill;
             color: $text-color;
 
-            ~ [for="search"] {
+            ~ label[for^="search"] {
                 position: absolute;
                 top: calc(3mm + 1pt); left: 4mm;
 

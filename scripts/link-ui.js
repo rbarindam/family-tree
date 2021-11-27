@@ -35,6 +35,7 @@ function initializeUI() {
                 }
             }
             
+            let index = 0;
             return (from, to, relation) => {
                 const line = new LeaderLine(
                     from, to, {
@@ -46,9 +47,11 @@ function initializeUI() {
                             outlineColor: 'hsla(30, 20%, 10%, .7)',
                             offset: offset(from, to, relation)
                         }),
-                        path: 'magnet'
+                        path: 'magnet',
+                        hide: true
                     }
                 );
+                timer.enqueue(() => line.show('draw', {duration: 120, timing: 'ease'}), 60);
                 [from, to].forEach(node => node.attachLine(line));
             }
         })(),
@@ -74,13 +77,18 @@ function initializeUI() {
                 let index = 0;
                 let box;
                 return (hop) => {
-                    if( index++ % perRowItems == 0 ) box = _boxify();
-                    box.innerHTML += _cardify(hop);
+                    if( index++ % perRowItems == 0 ) {
+                        if( box ) box.classList.add('is-rectangle');
+                        if( hop ) box = _boxify();
+                    }
+                    if( hop ) box.innerHTML += _cardify(hop);
                 }
             })();
 
             return (route) => {
                 route.forEach(hop => boxify(hop));
+                boxify(null);
+
                 "#links .person.card [data-previous]".nodes().forEach(card => {
                     const fromId = card.attr("data-previous");
                     if( fromId?.length ) {

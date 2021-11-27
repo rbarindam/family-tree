@@ -173,7 +173,25 @@ var timer = {
     run: (fn, delay = 0) => {
         let timerId = setTimeout(fn, delay);
         return () => clearTimeout(timerId);
-    }
+    },
+    enqueue: (() => {
+        let timerId;
+        let queue = [];
+        const runNext = () => {
+            if( queue.length ) {
+                let it = queue.shift();
+                timerId = setTimeout(() => {
+                    it.fn();
+                    timerId = undefined;
+                    runNext();
+                }, it.delay);
+            }
+        }
+        return (fn, delay = 1) => {
+            queue.push({fn, delay});
+            if( !timerId ) runNext();
+        };
+    })()
 };
 
 function enableSearch(search, initial) {
@@ -209,7 +227,7 @@ function enableSearch(search, initial) {
     })();
 
     window.addEventListener('keyup', event => {
-        if( event.target == search.input && event.ctrlKey && event.shiftKey && event.key == hotkeys.Find ) {
+        if( event.ctrlKey && event.shiftKey && event.key == hotkeys.Find ) {
             search.input.focus();
         }
     });

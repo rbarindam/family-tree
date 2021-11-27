@@ -42,6 +42,7 @@ function initializeUI() {
             const lineColors = { his: '#6698d3', her: '#c565dd' };
             const cardOf = id => `#${id}`.node()?.parentElement;
             const atSameHeight = (t, u) => Math.closeBy(t.top(), u.top(), 45);
+            const singleChild = parentId => data.byId(parentId).kids.length <= 1;
             const putLine = (parentId, personId) => {
                 const parentCard = cardOf(parentId);
                 const personCard = cardOf(personId);
@@ -53,7 +54,7 @@ function initializeUI() {
                         startPlug: 'square',
                         endPlug: 'square',
                         dropShadow: true,
-                        path: atSameHeight(parentCard, personCard) ? 'straight' : 'magnet'
+                        path: singleChild(parentId) || atSameHeight(parentCard, personCard) ? 'straight' : 'magnet'
                     });
                     [parentCard, personCard].forEach(node => node.attachLine(line));
                 }
