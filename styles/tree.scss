@@ -1,185 +1,12 @@
-html, body {
-    margin: unset;
-    background-color: #282828;
-    font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
-
-    * {
-        position: relative;
-    }
-}
-
-$t-hue: 30;
-$color-10: hsl($t-hue, 24%, 85%);
-$color-30: hsl($t-hue, 40%, 45%);
-$color-60: hsl($t-hue, 70%, 16%);
-@function color-shadow($alpha: .2) {
-    @return hsla($t-hue, 60%, 20%, $alpha);
-}
-
-@function length($multiplier: 1) {
-    @return $multiplier * 1cm;
-}
-
-@mixin mobile {
-    @media screen and (max-width: 720px) {
-        @content;
-    }
-}
-
-.card {
-    display: inline-flex;
-    flex-direction: row;
-
-    background: $color-60;
-    border-radius: 3mm;
-    box-shadow: 1px 4px 8px color-shadow();
-
-    &.is-focus {
-        box-shadow: 1px 2px 32px hsla($t-hue, 90%, 76%, .4);
-    }
-
-    padding: 3mm;
-    cursor: pointer;
-
-    $avatar-curve: 2mm;
-    .body {
-        width: length(3);
-        word-wrap: break-word;
-
-        .avatar {
-            height: length(4);
-            background-size: cover;
-            background-position: center;
-            border-radius: $avatar-curve;
-
-            &[aria-nodp]::after {
-                content: attr(aria-nodp);
-                font-size: length(1.5);
-                color: aliceblue;
-                transform: scaleX(.85);
-
-                position: absolute;
-                inset: 50% auto auto 50%;
-                transform: translate(-50%, -50%);
-            }
-        }
-        &:not(:last-child) {
-            .avatar {
-                border-radius: $avatar-curve 0 0 $avatar-curve;
-            }
-        }
-        &:not(:first-child) {
-            .avatar {
-                border-radius: 0 $avatar-curve $avatar-curve 0;
-            }
-        }
-
-        .names {
-            display: flex;
-            flex-direction: column;
-            color: $color-10;
-
-            margin-top: 1mm;
-
-            .name {
-                font-weight: 300;
-                font-size: 11pt;
-            }
-            .nickname {
-                font-weight: 400;
-                font-size: 8.5pt;
-                letter-spacing: .5px;
-                color: hsl(145, 60%, 70%);
-            }
-        }
-
-        .footnotes {
-            display: flex;
-            flex-direction: row-reverse;
-            justify-content: flex-end;
-            gap: 2px;
-
-            font-weight: 500;
-            font-size: 7pt;
-            color: $color-30;
-
-            .life:not(:empty) + .gender::after {
-                content: ",";
-            }
-        }
-    }
-}
-
-
-@mixin pill {
-    background: #212121;
-    border: solid 1px #181818;
-    border-radius: 2mm;
-    box-shadow: 1px 2px 4px rgba(21, 21, 21, .5);
-
-    transition: all 120ms ease;
-    &:hover, &:focus {
-        box-shadow: 2px 4px 8px rgba(21, 21, 21, .5);
-    }
-}
+@import 'commons';
 
 .menubar {
-    margin: 2mm 5mm;
-    height: 21mm;
-
-    display: flex;
-    flex-direction: row;
-    align-items: flex-start;
-    gap: 1cm;
-
-    $text-color: #c0c0c0;
-    .searchbar {
-        #search {
-            all: unset;
-            box-sizing: border-box;
-            padding: 3mm 12mm calc(3mm + 2pt) 12mm;
-            width: 5in;
-
-            @include pill;
-            color: $text-color;
-
-            ~ [for="search"] {
-                position: absolute;
-                top: calc(3mm + 1pt); left: 4mm;
-
-                color: #727272;
-                cursor: pointer;
-
-                &#clear-search {
-                    left: unset;
-                    right: 4mm;
-                }
-            }
-
-            &:placeholder-shown {
-                ~ #clear-search {
-                    display: none;
-                }
-            }
-        }
-    }
-
     .search-results {
-        display: flex;
-        flex-direction: row;
-        justify-content: flex-start;
-        flex-wrap: wrap;
-        gap: 2mm;
-
-        @include mobile {
-            justify-content: flex-start;
-        }
-
         a:link, a:visited, a:focus {
             all: unset;
             cursor: pointer;
 
-            color: $text-color;
+            color: inherit;
             font-size: 9pt;
             padding: 2pt 7pt;
             @include pill;
@@ -187,6 +14,23 @@ $color-60: hsl($t-hue, 70%, 16%);
             .nickname {
                 filter: brightness(60%);
             }
+        }
+    }
+}
+
+.app-links {
+    position: fixed;
+    top: 3mm; right: 3mm;
+    z-index: 9;
+
+    a:link, a:visited, a:focus {
+        all: unset;
+        cursor: pointer;
+
+        color: #c0c0c0;
+
+        &.family-link {
+            border-radius: 0 0 0 100%;
         }
     }
 }

@@ -1,0 +1,59 @@
+@import 'commons';
+
+#links {
+    display: flex;
+    flex-direction: column;
+    
+    padding: 2cm;
+    gap: 4cm;
+
+    .row {
+        display: flex;
+        flex: inherit;
+        justify-content: space-between;
+        gap: inherit;
+
+        &:nth-child(even) {
+            flex-direction: row-reverse;
+        }
+
+        &:not(.is-rectangle) {
+            justify-content: flex-start;
+        }
+    }
+}
+
+.menubar {
+    margin: unset;
+    .search-results {
+        .option {
+            input {
+                all: unset;
+                display: none;
+                + label {
+                    all: unset;
+                    cursor: pointer;
+    
+                    color: inherit;
+                    font-size: 9pt;
+                    padding: 2pt 7pt;
+                    @include pill;
+    
+                    .nickname {
+                        filter: brightness(60%);
+                    }
+                }
+
+                &:checked {
+                    + label {
+                        filter: invert(1) contrast(160%);
+                    }
+                }
+            }
+        }
+    }
+}
+
+form.search-form {
+    padding: 7mm;
+}

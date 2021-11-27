@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta http-equiv="X-UA-Compatible" content="IE=edge">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Family Link</title>
+
+    <script src="/scripts/library/leader-line.min.js"></script>
+    <script src="/scripts/utility.js"></script>
+    <script src="/db/data.js"></script>
+    <script src="/scripts/link-ui.js"></script>
+    <script src="/scripts/link-maker.js"></script>
+
+    <link rel="stylesheet" href="/styles/link.css"/>
+    <link rel="stylesheet" href="https://fonts.googleapis.com/icon?family=Material+Icons+Outlined"/>
+</head>
+<body>
+    <script type="text/template" id="t-card">
+        <div class="person card">
+            <div class="{{calling}} body" id="{{id}}" data-previous="{{previous}}" data-relation="{{relation}}">
+                <div class="avatar" style="background-color: {{color}}">
+                    <!-- set background-image or set background-color & aria-nodp="<<initials>>" -->
+                </div>
+                <div class="names">
+                    <label class="name">{{name}}</label>
+                    <label class="nickname">{{nickname}}</label>
+                </div>
+                <div class="footnotes">
+                    <label class="life">{{life}}</label>
+                    <label class="gender">{{gender}}</label>
+                </div>
+            </div>
+        </div>
+    </script>
+    <form class="search-form">
+        <div class="menubar search-boxes from">
+            <div class="searchbar">
+                <input type="text" class="searchbox" id="search-from" placeholder="Enter name to search as origin" spellcheck="false" autocomplete="off"/>
+                <label for="search-from" class="search-icon"><span class="material-icons-outlined">search</span></label>
+                <label for="search-from" class="clear-search"><span class="material-icons-outlined">clear</span></label>
+            </div>
+            <div class="search-results"></div>
+        </div>
+        <div class="menubar search-boxes to">
+            <div class="searchbar">
+                <input type="text" class="searchbox" id="search-to" placeholder="Enter name to search as destination" spellcheck="false" autocomplete="off"/>
+                <label for="search-to" class="search-icon"><span class="material-icons-outlined">search</span></label>
+                <label for="search-to" class="clear-search"><span class="material-icons-outlined">clear</span></label>
+            </div>
+            <div class="search-results"></div>
+        </div>
+        <button type="submit">Find Connection</button>
+    </form>
+    <div id="links"></div>
+</body>
+</html>
