@@ -108,7 +108,11 @@ Object.randomColor = () => `hsl(${Math.randomInt(0, 360)}, ${Math.randomInt(30, 
 
 Element.prototype.attr = function(attribute, newValue = null) {
     const oldValue = this.attributes[attribute]?.value;
-    if( newValue != null && newValue != undefined ) {
+    if( newValue != undefined ) {
+        if( newValue instanceof Function ) {
+            newValue = newValue(oldValue, this, this.attributes[attribute]);
+        }
+
         this.setAttribute(attribute, newValue);
     }
 
@@ -165,6 +169,10 @@ var timer = {
             }
         }, delay);
         return () => clearInterval(timerId);
+    },
+    run: (fn, delay = 0) => {
+        let timerId = setTimeout(fn, delay);
+        return () => clearTimeout(timerId);
     }
 };
 

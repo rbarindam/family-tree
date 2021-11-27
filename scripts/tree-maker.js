@@ -1,13 +1,16 @@
 window.onload = () => {
     initializeUI();
-    const parents = ui.block(data.focus, 'parent');
-    const kids = ui.block(data.focus, 'kids', true);
+
+    const focus = location.parameter('focus') || 'nikhil';
+    const parents = ui.block(focus, 'parent');
+    const kids = ui.block(focus, 'kids', true);
     "#tree".node().innerHTML = parents + kids;
+    ".family-link".node().attr('href', link => link + focus);
 
     ui.loadAvatars();
-    ui.glow(data.focus);
+    ui.glow(focus);
     ui.spaceOut();
-    ui.connect();
+    timer.run(() => ui.connect(), 1);
 
     enableNavigator();
     enableSearch(ui.search);
