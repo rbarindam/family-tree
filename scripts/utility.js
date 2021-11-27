@@ -34,35 +34,9 @@ Math.randomInt = (min, max) => {
     let range = ++max - min;
     return Math.randomIndex(range) + min;
 }
-Math.closeBy = (t, u, approximation = 1) => {
-    const isClose = (t, u) => {
-        const [tCeil, tFloor] = [t.approxUp(approximation), t.approxDown(approximation)];
-        return tFloor <= u && u <= tCeil;
-    }
-    t = Math.abs(t);
-    u = Math.abs(u);
-    return isClose(t, u) || isClose(u, t);
-}
-Number.prototype.isEven = function() {
-    return this % 2 == 0;
-}
-Number.prototype.isOdd = function() {
-    return !this.isEven();
-}
-Number.prototype.middle = function() {
-    let floorHalf = Math.floor(this / 2);
-    if( this.isOdd() ) ++floorHalf;
-    return floorHalf;
-}
 Number.prototype.approx = function(by = 1, method = Math.round) {
     const sign = this < 0 ? -1 : +1;
     return method((this * sign) / by) * by * sign;
-}
-Number.prototype.approxUp = function(by = 1) {
-    return this.approx(by, Math.ceil);
-}
-Number.prototype.approxDown = function(by = 1) {
-    return this.approx(by, Math.floor);
 }
 Array.prototype.insert = function(item) {
     this.push(item);

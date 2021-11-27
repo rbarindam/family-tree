@@ -41,7 +41,7 @@ function initializeUI() {
         connect: (() => {
             const lineColors = { his: '#6698d3', her: '#c565dd' };
             const cardOf = id => `#${id}`.node()?.parentElement;
-            const atSameHeight = (t, u) => Math.closeBy(t.top(), u.top(), 45);
+            const atSameHeight = (t, u) => Math.abs(t.top() - u.top()) <= 50;
             const singleChild = parentId => data.byId(parentId).kids.length <= 1;
             const putLine = (parentId, personId) => {
                 const parentCard = cardOf(parentId);
