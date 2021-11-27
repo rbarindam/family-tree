@@ -79,6 +79,7 @@ window.onload = () => {
     initializeUI();
     const from = location.parameter('from') || 'nikhil';
     const to = location.parameter('to') || 'arindam';
+    "#swap".node().attr('href', link => link.substitute({from, to}));
 
     radiate({id: from, relation: 'origin'}, to);
     normalize();

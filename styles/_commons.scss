@@ -189,13 +189,29 @@ label {
     }
 }
 
-button {
-    all: unset;
-    box-sizing: border-box;
-    padding: 3mm 12mm calc(3mm + 2pt) 12mm;
+.buttons {
+    display: flex;
+    flex-direction: row;
+    justify-content: flex-start;
+    gap: 1cm;
 
-    color: #c0c0c0;
-    cursor: pointer;
-    text-transform: uppercase;
-    @include pill;
+    .button {
+        all: unset;
+        box-sizing: border-box;
+        padding: 3mm 12mm calc(3mm + 2pt) 12mm;
+    
+        color: #c0c0c0;
+        cursor: pointer;
+        text-transform: uppercase;
+        @include pill;
+
+        display: flex;
+        flex-direction: row;
+        align-items: center;
+        gap: 2mm;
+
+        .icon {
+            padding-top: 3pt;
+        }
+    }
 }
