@@ -34,6 +34,36 @@ Math.randomInt = (min, max) => {
     let range = ++max - min;
     return Math.randomIndex(range) + min;
 }
+Math.closeBy = (t, u, approximation = 1) => {
+    const isClose = (t, u) => {
+        const [tCeil, tFloor] = [t.approxUp(approximation), t.approxDown(approximation)];
+        return tFloor <= u && u <= tCeil;
+    }
+    t = Math.abs(t);
+    u = Math.abs(u);
+    return isClose(t, u) || isClose(u, t);
+}
+Number.prototype.isEven = function() {
+    return this % 2 == 0;
+}
+Number.prototype.isOdd = function() {
+    return !this.isEven();
+}
+Number.prototype.middle = function() {
+    let floorHalf = Math.floor(this / 2);
+    if( this.isOdd() ) ++floorHalf;
+    return floorHalf;
+}
+Number.prototype.approx = function(by = 1, method = Math.round) {
+    const sign = this < 0 ? -1 : +1;
+    return method((this * sign) / by) * by * sign;
+}
+Number.prototype.approxUp = function(by = 1) {
+    return this.approx(by, Math.ceil);
+}
+Number.prototype.approxDown = function(by = 1) {
+    return this.approx(by, Math.floor);
+}
 Array.prototype.insert = function(item) {
     this.push(item);
     return this;
@@ -84,11 +114,44 @@ Element.prototype.attr = function(attribute, newValue = null) {
 
     return oldValue;
 }
+Element.prototype.parent = function(selector = '*') {
+    let parent = this.parentElement;
+    do {
+        if( parent.matches(selector) ) {
+            return parent;
+        }
+    } while( parent = parent.parentElement );
+}
+Element.prototype.top = function() {
+    return this.getBoundingClientRect().top;
+}
+Element.prototype.attachLine = function(line) {
+    let _timer = () => {};
+    ['mouseenter', 'mouseleave'].forEach(event => {
+        this.addEventListener(event, () => {
+            _timer();
+            _timer = timer.loop(() => line.position(), 1, 121);
+        });
+    })
+}
 
 location.parameter = (() => {
     const parameters = location.search.replace(/^\?/, '').split(/&/).map(p => p.split(/=/)).index(t => t[0], t => t[1]);
     return field => parameters[field];
 })();
+
+var timer = {
+    loop: (fn, delay = 100, loop = 2) => {
+        let timerId = setInterval(() => {
+            if( --loop <= 0 ) {
+                clearInterval(timerId);
+            } else {
+                fn();
+            }
+        }, delay);
+        return () => clearInterval(timerId);
+    }
+};
 
 function enableSearch(search, initial) {
     const hotkeys = {

@@ -34,12 +34,21 @@ label {
     display: inline-flex;
     flex-direction: row;
 
-    background: $color-60;
+    background: $color-60 !important;
     border-radius: 3mm;
-    box-shadow: 1px 4px 8px color-shadow();
+    box-shadow: 1px 2px 6px hsla(56, 10%, 10%, 0.1);
+    transition: all 120ms ease-out;
 
+    &:hover {
+        // z-index: 999;
+        transform: scale(1.11) rotate(2deg);
+        box-shadow: 1px 6px 12px hsla(56, 10%, 0%, 0.1);
+    }
     &.is-focus {
         box-shadow: 1px 2px 32px hsla($t-hue, 90%, 76%, .4);
+        &:hover {
+            box-shadow: 1px 2px 32px hsla($t-hue, 90%, 96%, .4);
+        }
     }
 
     padding: 3mm;

@@ -33,6 +33,7 @@ const people = [{
 }, {
     id: 'tapas',
     name: 'Tapas Sarkar',
+    parent: 'madhulal',
     life: 'Married'
 }, {
     id: 'gobindo',
@@ -79,7 +80,7 @@ const people = [{
     late: true
 }, {
     id: 'rakesh',
-    name: 'Ramesh Sarkar',
+    name: 'Rakesh Sarkar',
     kids: ['bhalobasa', 'shyamalsarkar', 'amalsarkar'],
     spouse: {
         id: 'pagaldasi',
@@ -963,6 +964,7 @@ var data = {
 
         // self
         self.kids = self.kids?.filter(kid => !!data.byId(kid)) || [];
+        self.kidCount = self.kids.length;
         doCommons(self);
 
         if( !self.gender ) {

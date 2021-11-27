@@ -15,20 +15,29 @@ function initializeUI() {
                 .catch(() => avatar.attr('aria-nodp', person.name.toInitials()));
             })
         },
-        connect: (from, to, relation) => {
-            new LeaderLine(
-                from, to, {
-                    // color
-                    startPlug: 'square',
-                    dropShadow: true,
-                    middleLabel: LeaderLine.captionLabel(relation, {outlineColor: '#212121'})
-                }
-            );
-        },
+        connect: (() => {
+            const lineColors = {
+                FATHER: '#94e5f3', MOTHER: '#f3e69a',
+                HUSBAND: '#ff9f82', WIFE: '#ff8fc3',
+                SON: '#85bbf8', DAUGHTER: '#de8af3'
+            };
+            
+            return (from, to, relation) => {
+                const line = new LeaderLine(
+                    from, to, {
+                        color: lineColors[relation],
+                        startPlug: 'square',
+                        endPlug: 'arrow2',
+                        dropShadow: { color: lineColors[relation], dx: 0, dy: 0, blur: 12, opacity: .4 },
+                        middleLabel: LeaderLine.captionLabel(relation, {outlineColor: 'hsla(30, 20%, 10%, .7)'})
+                    }
+                );
+                [from, to].forEach(node => node.attachLine(line));
+            }
+        })(),
         view: (() => {
             const perRowItems = 4;
             const cardOf = id => `#${id}`.node()?.parentElement;
-            // const lineColors = { his: '#6698d3', her: '#c565dd' };
 
             const _box = "#links".node();
             const _boxify = () => {
