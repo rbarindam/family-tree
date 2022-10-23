@@ -1,6 +1,5 @@
 # family-tree
-A visual representation of multilevel multi-vertical family tree
+This one is for personal use. Refer the [public template here](https://github.com/alectoraj/family-tree-template)
 
-## libraries referred
-lines: https://anseki.github.io/leader-line/ [in-use]
-animevent: https://github.com/anseki/anim-event | supersmooth animations [not-in-use]
+### LIBRARIES USED
+Check out this amazing library by [Anseki](https://github.com/anseki) - [LeaderLine](https://anseki.github.io/leader-line/). It creates dynamic svg lines that made linking nodes possible.

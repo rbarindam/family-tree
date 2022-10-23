@@ -248,6 +248,7 @@ const people = [{
     name: 'Arindam Biswas',
     nickname: 'Raju',
     parent: 'nikhil',
+    kids: ['advik'],
     spouse: {
         id: 'anamika',
         name: 'Anamika Biswas',
@@ -260,6 +261,11 @@ const people = [{
     name: 'Sreelekha Biswas',
     nickname: 'Neha',
     parent: 'nikhil'
+}, {
+    id: 'advik',
+    name: 'Advik Biswas',
+    nickname: 'Neel',
+    parent: 'arindam'
 }, {
     id: 'amulya',
     name: 'Amulya Charan Mondal',
@@ -956,7 +962,7 @@ var data = {
 
         if( self.late ) {
             if( !self.life ) self.life = "Expired";
-            else if( !/Exp/i.test(self.life) ) self.life += ", Expired";
+            else if( !/Exp/i.test(self.life) && !/\d{4}-\d{2,4}/.test(self.life) ) self.life += ", Expired";
         }
 
         if( !data.byId(self.parent) ) {
