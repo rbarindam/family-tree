@@ -219,28 +219,28 @@ const people = [{
     name: 'Sandeep Biswas',
     nickname: 'Apu',
     parent: 'sunil',
-    kids: ['sandeepboy'],
+    kids: ['srihan'],
     spouse: {
         id: 'paromita',
         name: 'Paromita Mondal Biswas',
         nickname: 'Guria'
     }
 }, {
-    id: 'sandeepboy',
-    name: 'Unknown',
+    id: 'srihan',
+    name: 'Srihan Biswas',
     parent: 'sandeep',
 }, {
     id: 'prasenjitbiswas',
     name: 'Prasenjit Biswas',
-    kids: ['surabhigirl'],
+    kids: ['samriddha'],
     spouse: {
         id: 'surabhi',
         name: 'Surabhi Biswas',
         parent: 'sunil'
     }
 }, {
-    id: 'surabhigirl',
-    name: 'Unknown',
+    id: 'samriddha',
+    name: 'Samriddha Biswas',
     parent: 'surabhi',
     gender: 'Female'
 }, {
