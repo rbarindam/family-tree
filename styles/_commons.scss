@@ -1,17 +1,33 @@
+@mixin light-theme {
+    @media (prefers-color-scheme: light) {
+        @content;
+    }
+}
+
 html, body {
     margin: unset;
     background-color: #282828;
     font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+
+    @include light-theme {
+        background-color: #e2eaed;
+    }
 
     * {
         position: relative;
     }
 }
 
-$t-hue: 30;
+$t-hue: 52;
 $color-10: hsl($t-hue, 24%, 85%);
 $color-30: hsl($t-hue, 40%, 45%);
-$color-60: hsl($t-hue, 70%, 16%);
+$color-60: hsl($t-hue, 30%, 10%);
+
+$t-hue-light: 195;
+$color-10-light: hsl($t-hue-light, 70%, 16%);
+$color-30-light: #4b122f;
+$color-60-light: hsl($t-hue-light, 24%, 75%);
+
 @function color-shadow($alpha: .2) {
     @return hsla($t-hue, 60%, 20%, $alpha);
 }
@@ -38,6 +54,10 @@ label {
     border-radius: 3mm;
     box-shadow: 1px 2px 6px hsla(56, 10%, 10%, 0.1);
     transition: all 120ms ease-out;
+                
+    @include light-theme {
+        background: $color-60-light !important;
+    }
 
     &:hover {
         transform: scale(1.11) rotate(2deg);
@@ -51,6 +71,7 @@ label {
     }
 
     padding: 3mm;
+    padding-bottom: 4mm;
     cursor: pointer;
 
     $avatar-curve: 2mm;
@@ -90,18 +111,31 @@ label {
             display: flex;
             flex-direction: column;
             color: $color-10;
+                
+            @include light-theme {
+                color: $color-10-light;
+            }
 
             margin-top: 1mm;
 
             .name {
                 font-weight: 300;
                 font-size: 11pt;
+                
+                @include light-theme {
+                    font-weight: 500;
+                }
             }
             .nickname {
                 font-weight: 400;
                 font-size: 8.5pt;
                 letter-spacing: .5px;
                 color: hsl(145, 60%, 70%);
+                
+                @include light-theme {
+                    color: #155e60;
+                    font-weight: 600;
+                }
             }
         }
 
@@ -114,6 +148,10 @@ label {
             font-weight: 500;
             font-size: 7pt;
             color: $color-30;
+                
+            @include light-theme {
+                color: $color-30-light;
+            }
 
             .life:not(:empty) + .gender::after {
                 content: ",";
@@ -132,6 +170,15 @@ label {
     &:hover, &:focus {
         box-shadow: 2px 4px 8px rgba(21, 21, 21, .5);
     }
+    
+    @include light-theme {
+        background-color: #f4fafc;
+        border-color: #dce8eb;
+        box-shadow: 1px 2px 4px rgba(81, 88, 90, .5);
+        &:hover, &:focus {
+            box-shadow: 2px 4px 8px rgba(81, 88, 90, .5);
+        }
+    }
 }
 
 .menubar {
@@ -144,6 +191,7 @@ label {
     gap: 7mm;
 
     $text-color: #c0c0c0;
+    $text-color-light: #343d40;
     .searchbar {
         .searchbox {
             all: unset;
@@ -153,6 +201,9 @@ label {
 
             @include pill;
             color: $text-color;
+            @include light-theme {
+                color: $text-color-light;
+            }
 
             ~ label[for^="search"] {
                 position: absolute;
@@ -183,6 +234,9 @@ label {
         gap: 2mm;
 
         color: $text-color;
+        @include light-theme {
+            color: $text-color-light;
+        }
         @include mobile {
             justify-content: flex-start;
         }

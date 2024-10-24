@@ -1,7 +1,7 @@
 window.onload = () => {
     initializeUI();
 
-    const focus = location.parameter('focus') || 'nikhil';
+    const focus = location.parameter('focus') || random.id();
     const parents = ui.block(focus, 'parent');
     const kids = ui.block(focus, 'kids', true);
     "#tree".node().innerHTML = parents + kids;
@@ -23,4 +23,15 @@ const enableNavigator = () => {
 
 const navigateTo = (id) => {
     location.href = location.href.replace(/(\?.+)?$/, `?focus=${id}`);
+}
+
+
+
+const random = {
+    person: () => {
+        return people[Math.floor(people.length * Math.random())]
+    },
+    id: () => {
+        return random.person().id
+    }
 }

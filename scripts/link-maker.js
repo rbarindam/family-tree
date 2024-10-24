@@ -75,10 +75,17 @@ const select = id => {
     return (search) => search.results.selectInput(`[value=${id}]`).click();
 }
 
+const random = {
+    id: () => {
+        let ids = Object.keys(links);
+        return ids[Math.floor(ids.length * Math.random())]
+    }
+}
+
 window.onload = () => {
     initializeUI();
-    const from = location.parameter('from') || 'nikhil';
-    const to = location.parameter('to') || 'arindam';
+    const from = location.parameter('from') || random.id();
+    const to = location.parameter('to') || random.id();
     "#swap".node().attr('href', link => link.substitute({from, to}));
 
     radiate({id: from, relation: 'origin'}, to);

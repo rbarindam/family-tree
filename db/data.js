@@ -200,7 +200,7 @@ const people = [{
     spouse: {
         id: 'sushila',
         name: 'Sushila Biswas',
-        life: 'Exp.2019',
+        life: 'Expired.2019',
         late: true
     },
     late: true
@@ -219,19 +219,30 @@ const people = [{
     name: 'Sandeep Biswas',
     nickname: 'Apu',
     parent: 'sunil',
+    kids: ['sandeepboy'],
     spouse: {
         id: 'paromita',
         name: 'Paromita Mondal Biswas',
-        life: 'Mahendi'
+        nickname: 'Guria'
     }
+}, {
+    id: 'sandeepboy',
+    name: 'Unknown',
+    parent: 'sandeep',
 }, {
     id: 'prasenjitbiswas',
     name: 'Prasenjit Biswas',
+    kids: ['surabhigirl'],
     spouse: {
         id: 'surabhi',
         name: 'Surabhi Biswas',
         parent: 'sunil'
     }
+}, {
+    id: 'surabhigirl',
+    name: 'Unknown',
+    parent: 'surabhi',
+    gender: 'Female'
 }, {
     id: 'nikhil',
     name: 'Nikhil Biswas',
@@ -264,7 +275,7 @@ const people = [{
 }, {
     id: 'advik',
     name: 'Advik Biswas',
-    nickname: 'Neel',
+    nickname: 'Abhi, Neel',
     parent: 'arindam'
 }, {
     id: 'amulya',
@@ -275,9 +286,10 @@ const people = [{
         id: 'kamala',
         name: 'Kamala Rani Mondal',
         parent: 'balarammitra',
-        late: true
+        late: true,
+        life: "Expired.1993"
     },
-    life: "Exp.1991",
+    life: "Expired.1991",
     late: true
 }, {
     id: 'balarammitra',
@@ -557,12 +569,11 @@ const people = [{
     parent: 'gouranga',
     late: true
 },
-/* TODO: sujata's husband name, surname & probably names of parent-in-laws */
 {
     id: 'sandeepsharma',
     name: 'Sandeep Deb Sharma',
     nickname: 'Raja',
-    kids: ['shan'],
+    kids: ['shan', 'smriti'],
     spouse: {
         id: 'sujata',
         name: 'Sujata Deb Sharma',
@@ -571,7 +582,10 @@ const people = [{
 }, {
     id: 'shan',
     name: 'Shan Deb Sharma',
-    nickname: 'Shan',
+    parent: 'sujata'
+}, {
+    id: 'smriti',
+    name: 'Smriti Deb Sharma',
     parent: 'sujata'
 },
 {
@@ -629,10 +643,15 @@ const people = [{
     id: 'goutam',
     name: 'Goutam Biswas',
     parent: 'harinanda',
+    kids: ['goutamboy'],
     spouse: {
         id: 'pampa',
         name: 'Pampa Biswas'
     }
+}, {
+    id: 'goutamboy',
+    name: 'Unknown',
+    parent: 'goutam',
 }, {
     id: 'bhupal',
     name: 'Bhupal Kanti Bose',
@@ -658,11 +677,26 @@ const people = [{
     id: 'tanmoy',
     name: 'Tanmoy Bose',
     nickname: 'Bhanchu',
-    parent: 'tushar'
+    parent: 'tushar',
+    kids: ['tirtha'],
+    spouse: {
+        id: 'shilpi',
+        name: 'Shilpi Bose'
+    }
+}, {
+    id: 'tirtha',
+    name: 'Tirthankar Bose',
+    parent: 'tanmoy',
+    nickname: 'Guddu'
 }, {
     id: 'ujjalpaul',
     name: 'Ujjal Paul',
-    parent: 'swapanpaul'
+    parent: 'swapanpaul',
+    nickname: 'Laltu',
+    spouse: {
+        id: 'priya',
+        name: 'Priya Debnath',
+    }
 }, {
     id: 'satish',
     name: 'Satish Chandra Bose',
@@ -670,7 +704,7 @@ const people = [{
     spouse: {
         id: 'gita',
         name: 'Gita Rani Bose',
-        life: "Exp.2003",
+        life: "Expired.2003",
         late: true
     },
     late: true
@@ -725,11 +759,11 @@ const people = [{
     parent: 'supriyo'
 }, {
     id: 'ajay',
-    name: 'Ajay Chakroborty',
+    name: 'Ajay Chakraborty',
     kids: ['anirban'],
     spouse: {
         id: 'tumpa',
-        name: 'Tumpa Chakroborty',
+        name: 'Tumpa Chakraborty',
         parent: 'sunildas'
     }
 }, {
@@ -739,7 +773,8 @@ const people = [{
     spouse: {
         id: 'anuradha',
         name: 'Anuradha Mallick',
-        parent: 'sunildas',
+        nickname: 'Tuli',
+        parent: 'sunildas'
     }
 }, {
     id: 'anurag',
@@ -838,7 +873,7 @@ const people = [{
     id: 'nepalbose',
     name: 'Nepal Bose',
     parent: 'satish',
-    life: "Exp.18yo",
+    life: "Expired.18yo",
     late: true
 }, {
     id: 'samarendu',
