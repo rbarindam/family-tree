@@ -186,7 +186,13 @@ const people = [{
         name: 'Rumpa',
         nickname: 'Jhilik',
         parent: 'harishchandra'
-    }
+    },
+    kids: ['jhilikgirl']
+}, {
+    id: 'jhilikgirl',
+    name: 'Unknown',
+    parent: 'rumpa',
+    gender: 'Female'
 }, {
     id: 'anwesha',
     name: 'Anwesha Biswas',
@@ -632,12 +638,14 @@ const people = [{
     }
 }, {
     id: 'tanu',
-    name: 'Tanu Biswas',
+    name: 'Tanmoy Biswas',
+    nickname: 'Tanu',
     parent: 'uttam'
 }, {
     id: 'ritu',
     gender: 'Female',
-    name: 'Ritu Biswas',
+    name: 'Sneha Biswas',
+    nickname: 'Ritu',
     parent: 'uttam'
 }, {
     id: 'goutam',
