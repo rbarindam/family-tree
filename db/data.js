@@ -754,6 +754,7 @@ const people = [{
 }, {
     id: 'supriyo',
     name: 'Supriyo Das',
+    nickname: "Bhutu",
     kids: ['diya'],
     parent: 'sunildas',
     spouse: {
