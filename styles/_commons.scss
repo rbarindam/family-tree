@@ -23,7 +23,7 @@ $color-10: hsl($t-hue, 24%, 85%);
 $color-30: hsl($t-hue, 40%, 45%);
 $color-60: hsl($t-hue, 30%, 10%);
 
-$t-hue-light: 195;
+$t-hue-light: 38;
 $color-10-light: hsl($t-hue-light, 70%, 16%);
 $color-30-light: #4b122f;
 $color-60-light: hsl($t-hue-light, 24%, 75%);
@@ -61,12 +61,27 @@ label {
 
     &:hover {
         transform: scale(1.11) rotate(2deg);
-        box-shadow: 1px 6px 12px hsla(56, 10%, 0%, 0.1);
+        box-shadow: 1px 6px 36px hsla($t-hue-light, 40%, 90%, .25),
+                    1px 6px 6px hsla($t-hue-light, 70%, 70%, .25);
+        @include light-theme {
+            box-shadow: 1px 6px 36px hsla($t-hue, 20%, 20%, .4),
+                        1px 6px 6px hsla($t-hue, 20%, 20%, .4);
+        }
     }
     &.is-focus {
-        box-shadow: 1px 2px 32px hsla($t-hue, 90%, 76%, .4);
+        box-shadow: 1px 2px 32px hsla($t-hue-light, 90%, 76%, .4);
+        @include light-theme {
+            box-shadow: 1px 2px 32px hsla($t-hue, 90%, 46%, .7);
+        }
         &:hover {
-            box-shadow: 1px 2px 32px hsla($t-hue, 90%, 96%, .4);
+            box-shadow: 1px 2px 4px hsla($t-hue-light, 90%, 56%, .2),
+                        1px 2px 48px hsla($t-hue-light, 90%, 76%, .4),
+                        1px 2px 72px hsla($t-hue-light, 90%, 96%, .2);
+            @include light-theme {
+                box-shadow: 1px 2px 4px hsla($t-hue, 70%, 36%, .7),
+                            1px 2px 48px hsla($t-hue, 50%, 26%, .7),
+                            1px 2px 72px hsla($t-hue, 30%, 16%, .3);
+            }
         }
     }
 

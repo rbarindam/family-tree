@@ -29,18 +29,33 @@ label {
 }
 @media (prefers-color-scheme: light) {
   .card {
-    background: hsl(195, 24%, 75%) !important;
+    background: hsl(38, 24%, 75%) !important;
   }
 }
 .card:hover {
   transform: scale(1.11) rotate(2deg);
-  box-shadow: 1px 6px 12px hsla(56, 10%, 0%, 0.1);
+  box-shadow: 1px 6px 36px hsla(38, 40%, 90%, 0.25), 1px 6px 6px hsla(38, 70%, 70%, 0.25);
+}
+@media (prefers-color-scheme: light) {
+  .card:hover {
+    box-shadow: 1px 6px 36px hsla(52, 20%, 20%, 0.4), 1px 6px 6px hsla(52, 20%, 20%, 0.4);
+  }
 }
 .card.is-focus {
-  box-shadow: 1px 2px 32px hsla(52, 90%, 76%, 0.4);
+  box-shadow: 1px 2px 32px hsla(38, 90%, 76%, 0.4);
+}
+@media (prefers-color-scheme: light) {
+  .card.is-focus {
+    box-shadow: 1px 2px 32px hsla(52, 90%, 46%, 0.7);
+  }
 }
 .card.is-focus:hover {
-  box-shadow: 1px 2px 32px hsla(52, 90%, 96%, 0.4);
+  box-shadow: 1px 2px 4px hsla(38, 90%, 56%, 0.2), 1px 2px 48px hsla(38, 90%, 76%, 0.4), 1px 2px 72px hsla(38, 90%, 96%, 0.2);
+}
+@media (prefers-color-scheme: light) {
+  .card.is-focus:hover {
+    box-shadow: 1px 2px 4px hsla(52, 70%, 36%, 0.7), 1px 2px 48px hsla(52, 50%, 26%, 0.7), 1px 2px 72px hsla(52, 30%, 16%, 0.3);
+  }
 }
 .card .body {
   width: 3cm;
@@ -75,7 +90,7 @@ label {
 }
 @media (prefers-color-scheme: light) {
   .card .body .names {
-    color: hsl(195, 70%, 16%);
+    color: hsl(38, 70%, 16%);
   }
 }
 .card .body .names .name {
