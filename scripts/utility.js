@@ -171,6 +171,7 @@ var timer = {
 function enableSearch(search, initial, callback) {
     const hotkeys = {
         Find: 'F',
+        Search: '/',
         Escape: 27,
         Enter: 13
     };
@@ -202,6 +203,8 @@ function enableSearch(search, initial, callback) {
 
     window.addEventListener('keyup', event => {
         if( event.ctrlKey && event.shiftKey && event.key == hotkeys.Find ) {
+            search.input.focus();
+        } else if( event.key == hotkeys.Search ) {
             search.input.focus();
         }
     });

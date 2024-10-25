@@ -945,7 +945,7 @@ const spouses = {};
 const nameIndex = [];
 
 const indexIdName = (() => {
-    const isMatch = (query, property) => property.includes(query);
+    const isMatch = (query, property) => query.test(property);
     const bothMatches = (name, nickname) => {
         return (query) => isMatch(query, name) || isMatch(query, nickname);
     };
@@ -981,7 +981,7 @@ var data = {
     byId: (id) => id && (family[id] || (spouses[id] && family[spouses[id]])),
     trueSelf: (id) => family[id] ? family[id] : data.byId(id).spouse,
     byName: (query) => {
-        query = query.toLowerCase();
+        query = new RegExp(query.toLowerCase().replace(/\s+/, ".+"), "i");
         return nameIndex.filter(e => e.check(query)).map(e => e.person);
     }
 };
