@@ -435,10 +435,14 @@ window.FamilyTreeView = (function() {
         function resetHighlightClasses() {
             world.classList.remove('has-selection');
             cardEls.forEach(el => {
-                el.classList.remove('is-focus', 'is-ancestor', 'is-descendant', 'is-highlighted', 'is-path-node');
+                el.classList.remove(
+                    'is-focus', 'is-ancestor', 'is-descendant',
+                    'is-side-his', 'is-side-her', 'is-side-both',
+                    'is-highlighted', 'is-path-node'
+                );
             });
             personHalfEls.forEach(el => el.classList.remove('is-selected-person'));
-            edgeEls.forEach(el => el.classList.remove('is-highlighted', 'is-path-edge'));
+            edgeEls.forEach(el => el.classList.remove('is-highlighted', 'is-path-edge', 'is-side-his', 'is-side-her'));
         }
 
         function renderPersonDock(person, sel) {
@@ -566,14 +570,15 @@ window.FamilyTreeView = (function() {
             resetHighlightClasses();
             world.classList.add('has-selection');
 
-            sel.ancestorUnits.forEach(uId => {
+            const applyUnitSide = (uId, roleClass) => {
                 const el = cardEls.get(uId);
-                if (el) el.classList.add('is-highlighted', 'is-ancestor');
-            });
-            sel.descendantUnits.forEach(uId => {
-                const el = cardEls.get(uId);
-                if (el) el.classList.add('is-highlighted', 'is-descendant');
-            });
+                if (!el) return;
+                const side = sel.unitSides.get(uId) || 'both';
+                el.classList.add('is-highlighted', roleClass, `is-side-${side}`);
+            };
+
+            sel.ancestorUnits.forEach(uId => applyUnitSide(uId, 'is-ancestor'));
+            sel.descendantUnits.forEach(uId => applyUnitSide(uId, 'is-descendant'));
 
             const focusEl = cardEls.get(sel.focusUnitId);
             if (focusEl) focusEl.classList.add('is-focus', 'is-highlighted');
@@ -585,7 +590,11 @@ window.FamilyTreeView = (function() {
             sel.highlightedEdges.forEach(eId => {
                 const g = edgeEls.get(eId);
                 if (g) {
+                    const side = sel.edgeSides.get(eId);
                     g.classList.add('is-highlighted');
+                    if (side === 'his' || side === 'her') {
+                        g.classList.add(`is-side-${side}`);
+                    }
                     edgesSvg.appendChild(g);
                 }
             });

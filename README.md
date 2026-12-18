@@ -17,6 +17,6 @@ For the public template, see [alectoraj/family-tree-template](https://github.com
 ## Structure
 
 - `index.html` — main single-page app
-- `db/data.js` & `db/images/` — family data and portraits (kept intact)
+- `db/data.js` & `db/images/` — pure family database (`FAMILY_DB`: branches, merge anchors, and people grouped by branch) and portraits (kept intact)
 - `styles/` — static stylesheets (no SCSS compilation required)
-- `scripts/` — graph layout & BFS pathfinding, search widget, full-tree view, link view, and app router
+- `scripts/` — generic graph engine (normalization, validation, layout, BFS pathfinding), search widget, full-tree view, link view, and app router

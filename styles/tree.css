@@ -166,6 +166,24 @@
     filter: drop-shadow(0 0 5px currentColor);
 }
 
+.tree-world.has-selection .edge-group.is-highlighted.is-side-his .edge-path {
+    stroke: var(--line-his);
+    filter: drop-shadow(0 0 5px rgba(102, 152, 211, 0.55));
+}
+
+.tree-world.has-selection .edge-group.is-highlighted.is-side-his .edge-port {
+    fill: var(--line-his);
+}
+
+.tree-world.has-selection .edge-group.is-highlighted.is-side-her .edge-path {
+    stroke: var(--line-her);
+    filter: drop-shadow(0 0 5px rgba(197, 101, 221, 0.55));
+}
+
+.tree-world.has-selection .edge-group.is-highlighted.is-side-her .edge-port {
+    fill: var(--line-her);
+}
+
 .tree-world.has-selection .edge-group.is-highlighted .edge-path.his {
     filter: drop-shadow(0 0 5px rgba(102, 152, 211, 0.55));
 }
@@ -351,14 +369,19 @@
     filter: none;
 }
 
-.tree-card.is-ancestor {
+.tree-card.is-side-his {
     border-color: var(--line-ancestor-ring);
-    box-shadow: 0 0 0 1px var(--line-ancestor-ring), 0 4px 16px rgba(102, 152, 211, 0.22);
+    box-shadow: 0 0 0 1px var(--line-ancestor-ring), 0 4px 16px rgba(102, 152, 211, 0.24);
 }
 
-.tree-card.is-descendant {
+.tree-card.is-side-her {
     border-color: var(--line-descendant-ring);
-    box-shadow: 0 0 0 1px var(--line-descendant-ring), 0 4px 16px rgba(197, 101, 221, 0.22);
+    box-shadow: 0 0 0 1px var(--line-descendant-ring), 0 4px 16px rgba(197, 101, 221, 0.24);
+}
+
+.tree-card.is-side-both {
+    border-color: var(--border-strong);
+    box-shadow: 0 0 0 1px var(--border-strong), 0 4px 14px rgba(0, 0, 0, 0.26);
 }
 
 .tree-card.is-path-node {
@@ -676,6 +699,11 @@
     font-size: 11px;
     color: var(--text-muted);
     pointer-events: none;
+    transition: opacity 180ms ease;
+}
+
+.selection-dock:not(.is-hidden) + .tree-hint {
+    opacity: 0;
 }
 
 /* ============================================================================

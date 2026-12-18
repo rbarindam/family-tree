@@ -101,7 +101,7 @@
     initTheme();
 
     window.addEventListener('DOMContentLoaded', () => {
-        const graph = window.FamilyGraph.buildGraph(people);
+        const graph = window.FamilyGraph.buildGraph(FAMILY_DB);
 
         const modeTreeBtn = document.getElementById('mode-tree');
         const modeLinkBtn = document.getElementById('mode-link');

@@ -32,33 +32,80 @@ window.FamilyGraph = (function() {
     const PAD_TOP = 58;
     const PAD_BOTTOM = 64;
 
-    const BRANCH_LABELS = {
-        gopalmajhi: 'Biswas Branch',
-        binodbihari: 'Mondal Branch',
-        balarammitra: 'Mitra Branch',
-        samarendu: 'Roy Branch',
-        satish: 'Bose Branch'
-    };
-
-    // Preferred root & merge-anchor ordering for near-zero edge crossings while keeping every family intact.
-    const PREFERRED_ROOT_ORDER = ['gopalmajhi', 'binodbihari', 'balarammitra', 'samarendu', 'satish'];
-    const PREFERRED_PRIMARY_PARENT = {
-        amulya: 'kunjabihari',
-        nikhil: 'harinanda',
-        arindam: 'nikhil',
-        bhupal: 'satish'
-    };
-    const CHILD_WEIGHTS = {
-        chandramohan: { harinanda: 10 },
-        harinanda: { nikhil: 10 },
-        kunjabihari: { amulya: -10 },
-        balarammitra: { kamala: 10, amulya: 10 },
-        samarendu: { chitra: 10, bhupal: 10 },
-        satish: { bhupal: -10 },
-        nikhil: { arindam: 10 }
-    };
-
     const imageStateCache = new Map();
+
+    const CALLING_BY_GENDER = { Male: 'his', Female: 'her' };
+    const FLIP_GENDER = { Male: 'Female', Female: 'Male' };
+
+    function colorForId(id) {
+        let hash = 0;
+        for (let i = 0; i < id.length; i++) {
+            hash = ((hash << 5) - hash) + id.charCodeAt(i);
+            hash |= 0;
+        }
+        const hue = Math.abs(hash) % 360;
+        const sat = 32 + (Math.abs(hash >> 8) % 19);
+        const light = 30 + (Math.abs(hash >> 16) % 16);
+        return `hsl(${hue}, ${sat}%, ${light}%)`;
+    }
+
+    function normalizePeople(rawPeople, imageDir) {
+        const seenIds = new Set();
+        const duplicates = [];
+
+        const enrich = (raw, gender) => {
+            if (seenIds.has(raw.id)) duplicates.push(raw.id);
+            else seenIds.add(raw.id);
+
+            const copy = { ...raw };
+            copy.gender = gender;
+            copy.calling = CALLING_BY_GENDER[gender];
+            copy.color = colorForId(raw.id);
+            copy.image = `${imageDir}/${raw.id}.jpg`;
+
+            if (copy.late) {
+                if (!copy.life) copy.life = 'Expired';
+                else if (!/Exp/i.test(copy.life) && !/\d{4}-\d{2,4}/.test(copy.life)) copy.life += ', Expired';
+            }
+            return copy;
+        };
+
+        const normalized = rawPeople.map(raw => {
+            const primaryGender = raw.gender || 'Male';
+            const unit = enrich(raw, primaryGender);
+            unit.kids = Array.isArray(raw.kids) ? [...raw.kids] : [];
+            if (raw.spouse) {
+                unit.spouse = enrich(raw.spouse, FLIP_GENDER[primaryGender]);
+            }
+            return unit;
+        });
+
+        if (duplicates.length) {
+            console.error('Duplicate IDs found in FAMILY_DB:', duplicates);
+            if (typeof alert === 'function') {
+                setTimeout(() => alert('Duplicate IDs found.\nCheck logs for details.'), 300);
+            }
+        }
+
+        // Strip dangling parent/kid references while logging them for easier database upkeep.
+        normalized.forEach(unit => {
+            if (unit.parent && !seenIds.has(unit.parent)) {
+                console.warn(`Unknown parent "${unit.parent}" on "${unit.id}"`);
+                unit.parent = '';
+            }
+            if (unit.spouse && unit.spouse.parent && !seenIds.has(unit.spouse.parent)) {
+                console.warn(`Unknown parent "${unit.spouse.parent}" on "${unit.spouse.id}"`);
+                unit.spouse.parent = '';
+            }
+            unit.kids = unit.kids.filter(kidId => {
+                if (seenIds.has(kidId)) return true;
+                console.warn(`Unknown kid "${kidId}" on "${unit.id}"`);
+                return false;
+            });
+        });
+
+        return normalized;
+    }
 
     function escapeHtml(value) {
         return String(value ?? '')
@@ -111,7 +158,15 @@ window.FamilyGraph = (function() {
         return person.late ? `Lt. ${person.name}` : person.name;
     }
 
-    function buildGraph(peopleList) {
+    function buildGraph(dbInput) {
+        const db = Array.isArray(dbInput) ? { people: dbInput } : (dbInput || {});
+        const imageDir = db.imageDir || 'db/images';
+        const branches = Array.isArray(db.branches) ? db.branches : [];
+        const branchLabels = new Map(branches.map(b => [b.rootId, b.label]));
+        const branchOrder = branches.map(b => b.rootId);
+        const primaryParents = db.primaryParents || {};
+
+        const peopleList = normalizePeople(db.people || [], imageDir);
         const byUnitId = new Map();
         const byPersonId = new Map();
         const unitIdOf = new Map();
@@ -256,7 +311,7 @@ window.FamilyGraph = (function() {
             });
         });
 
-        // Build primary spanning tree for clean layout placement.
+        // Build primary spanning tree preserving exact birth order from parent.kids.
         const treeKids = new Map();
         const primaryParentOf = new Map();
         peopleList.forEach(unit => treeKids.set(unit.id, []));
@@ -264,17 +319,29 @@ window.FamilyGraph = (function() {
         peopleList.forEach(unit => {
             const ps = parentUnits.get(unit.id);
             if (!ps.length) return;
-            const preferred = PREFERRED_PRIMARY_PARENT[unit.id];
+            const preferred = primaryParents[unit.id];
             const chosen = preferred && ps.includes(preferred) ? preferred : ps[0];
             primaryParentOf.set(unit.id, chosen);
-            treeKids.get(chosen).push(unit.id);
         });
 
-        // Order siblings inside each parent (push cross-branch connectors toward adjacent families).
-        treeKids.forEach((list, parentId) => {
-            const weights = CHILD_WEIGHTS[parentId];
-            if (!weights) return;
-            list.sort((a, b) => (weights[a] || 0) - (weights[b] || 0));
+        peopleList.forEach(parent => {
+            const ordered = [];
+            const added = new Set();
+            (parent.kids || []).forEach(kidId => {
+                const kUnitId = getUnitId(kidId);
+                if (kUnitId && primaryParentOf.get(kUnitId) === parent.id && !added.has(kUnitId)) {
+                    ordered.push(kUnitId);
+                    added.add(kUnitId);
+                }
+            });
+            // Append any child units referencing this parent that weren't listed in parent.kids
+            peopleList.forEach(unit => {
+                if (primaryParentOf.get(unit.id) === parent.id && !added.has(unit.id)) {
+                    ordered.push(unit.id);
+                    added.add(unit.id);
+                }
+            });
+            treeKids.set(parent.id, ordered);
         });
 
         // Order roots using preferred order (unknown future roots appended after).
@@ -283,8 +350,8 @@ window.FamilyGraph = (function() {
             .map(unit => unit.id);
 
         roots.sort((a, b) => {
-            const ia = PREFERRED_ROOT_ORDER.indexOf(a);
-            const ib = PREFERRED_ROOT_ORDER.indexOf(b);
+            const ia = branchOrder.indexOf(a);
+            const ib = branchOrder.indexOf(b);
             if (ia === -1 && ib === -1) return a.localeCompare(b);
             if (ia === -1) return 1;
             if (ib === -1) return -1;
@@ -347,26 +414,46 @@ window.FamilyGraph = (function() {
             return Math.min(leafCount, 2);
         }
 
-        function measureSubtree(unitId) {
+        // Partition children strictly in birth order into internal nodes and consecutive leaf shelves.
+        // Treat nodes with any real children (including cross-branch marriage bridges) as internal
+        // so they stay aligned in their exact generation column.
+        function buildChildRuns(unitId) {
             const ks = treeKids.get(unitId);
-            if (!ks.length) return CARD_H;
+            const runs = [];
+            let leafRun = null;
+            ks.forEach(k => {
+                const isInternal = treeKids.get(k).length > 0 || childUnits.get(k).length > 0;
+                if (isInternal) {
+                    leafRun = null;
+                    runs.push({ type: 'internal', id: k });
+                } else {
+                    if (!leafRun) {
+                        leafRun = { type: 'shelf', kids: [] };
+                        runs.push(leafRun);
+                    }
+                    leafRun.kids.push(k);
+                }
+            });
+            return runs;
+        }
 
-            const intKids = ks.filter(k => treeKids.get(k).length > 0);
-            const leafKids = ks.filter(k => treeKids.get(k).length === 0);
+        function measureSubtree(unitId) {
+            const runs = buildChildRuns(unitId);
+            if (!runs.length) return CARD_H;
 
             let total = 0;
-            intKids.forEach((k, idx) => {
-                total += measureSubtree(k) + (idx > 0 ? ROW_GAP : 0);
+            runs.forEach((run, idx) => {
+                if (idx > 0) total += ROW_GAP;
+                if (run.type === 'internal') {
+                    total += measureSubtree(run.id);
+                } else {
+                    const cols = shelfColsFor(unitId, run.kids.length);
+                    const rows = Math.ceil(run.kids.length / cols);
+                    const isMultiCol = cols > 1;
+                    const rowPitch = CARD_H + (isMultiCol ? SHELF_GAP_Y : ROW_GAP);
+                    total += (isMultiCol ? SHELF_CHANNEL_PAD : 0) + rows * rowPitch - (isMultiCol ? SHELF_GAP_Y : ROW_GAP);
+                }
             });
-
-            if (leafKids.length) {
-                const cols = shelfColsFor(unitId, leafKids.length);
-                const rows = Math.ceil(leafKids.length / cols);
-                const isMultiCol = cols > 1;
-                const rowPitch = CARD_H + (isMultiCol ? SHELF_GAP_Y : ROW_GAP);
-                const shelfH = (isMultiCol ? SHELF_CHANNEL_PAD : 0) + rows * rowPitch - (isMultiCol ? SHELF_GAP_Y : ROW_GAP);
-                total += (intKids.length > 0 ? ROW_GAP : 0) + shelfH;
-            }
 
             return Math.max(CARD_H, total);
         }
@@ -380,78 +467,74 @@ window.FamilyGraph = (function() {
             const unit = byUnitId.get(unitId);
             const g = genMap.get(unitId);
             const w = unit.spouse ? CARD_COUPLE_W : CARD_SINGLE_W;
-            const ks = treeKids.get(unitId);
+            const runs = buildChildRuns(unitId);
 
-            if (!ks.length) {
+            if (!runs.length) {
                 positions.set(unitId, { x: colX[g], y: topY, w, h: CARD_H, gen: g });
                 return topY + CARD_H;
             }
 
-            const intKids = ks.filter(k => treeKids.get(k).length > 0);
-            const leafKids = ks.filter(k => treeKids.get(k).length === 0);
             const subH = measureSubtree(unitId);
             let curY = topY;
-
-            // Place internal child subtrees and remember their vertical centers
             const anchorYs = [];
-            intKids.forEach((k, idx) => {
+
+            runs.forEach((run, idx) => {
                 if (idx > 0) curY += ROW_GAP;
-                const kh = measureSubtree(k);
-                placeSubtree(k, curY);
-                const kp = positions.get(k);
-                anchorYs.push(kp.y + kp.h / 2);
-                curY += kh;
-            });
+                if (run.type === 'internal') {
+                    const kh = measureSubtree(run.id);
+                    placeSubtree(run.id, curY);
+                    const kp = positions.get(run.id);
+                    anchorYs.push(kp.y + kp.h / 2);
+                    curY += kh;
+                } else {
+                    const leafKids = run.kids;
+                    const cols = shelfColsFor(unitId, leafKids.length);
+                    const isMultiCol = cols > 1;
+                    const startX = colX[g + 1];
 
-            // Place leaf kids in compact horizontal shelf using otherwise empty rightward columns
-            if (leafKids.length) {
-                if (intKids.length > 0) curY += ROW_GAP;
-                const cols = shelfColsFor(unitId, leafKids.length);
-                const isMultiCol = cols > 1;
-                const startX = colX[g + 1];
-
-                // Compute per-shelf-column width so couples on a shelf never collide
-                const shelfColW = new Array(cols).fill(CARD_SINGLE_W);
-                leafKids.forEach((k, idx) => {
-                    const c = idx % cols;
-                    const kw = byUnitId.get(k).spouse ? CARD_COUPLE_W : CARD_SINGLE_W;
-                    if (kw > shelfColW[c]) shelfColW[c] = kw;
-                });
-                const shelfColX = [];
-                let sx = startX;
-                for (let c = 0; c < cols; c++) {
-                    shelfColX[c] = sx;
-                    sx += shelfColW[c] + SHELF_GAP_X;
-                }
-
-                const shelfStartY = curY + (isMultiCol ? SHELF_CHANNEL_PAD : 0);
-                const rowPitch = CARD_H + (isMultiCol ? SHELF_GAP_Y : ROW_GAP);
-
-                leafKids.forEach((k, idx) => {
-                    const r = Math.floor(idx / cols);
-                    const c = idx % cols;
-                    const kw = byUnitId.get(k).spouse ? CARD_COUPLE_W : CARD_SINGLE_W;
-                    const ky = shelfStartY + r * rowPitch;
-                    positions.set(k, { x: shelfColX[c], y: ky, w: kw, h: CARD_H, gen: g + 1 });
-                    anchorYs.push(ky + CARD_H / 2);
-
-                    if (isMultiCol && c > 0) {
-                        const edge = edgeByKey.get(`${unitId}->${k}`);
-                        if (edge) {
-                            edge.shelfRoute = {
-                                channelY: ky - SHELF_GAP_Y * 0.55,
-                                entryX: startX - COL_GAP * 0.38,
-                                targetX: shelfColX[c] + Math.min(28, kw * 0.25),
-                                targetY: ky
-                            };
-                        }
+                    // Compute per-shelf-column width so couples on a shelf never collide
+                    const shelfColW = new Array(cols).fill(CARD_SINGLE_W);
+                    leafKids.forEach((k, i) => {
+                        const c = i % cols;
+                        const kw = byUnitId.get(k).spouse ? CARD_COUPLE_W : CARD_SINGLE_W;
+                        if (kw > shelfColW[c]) shelfColW[c] = kw;
+                    });
+                    const shelfColX = [];
+                    let sx = startX;
+                    for (let c = 0; c < cols; c++) {
+                        shelfColX[c] = sx;
+                        sx += shelfColW[c] + SHELF_GAP_X;
                     }
-                });
 
-                const rows = Math.ceil(leafKids.length / cols);
-                curY = shelfStartY + rows * rowPitch - (isMultiCol ? SHELF_GAP_Y : ROW_GAP);
-                shelfGroups.push({ parentId: unitId, leafKids, cols });
-            }
+                    const shelfStartY = curY + (isMultiCol ? SHELF_CHANNEL_PAD : 0);
+                    const rowPitch = CARD_H + (isMultiCol ? SHELF_GAP_Y : ROW_GAP);
+
+                    leafKids.forEach((k, i) => {
+                        const r = Math.floor(i / cols);
+                        const c = i % cols;
+                        const kw = byUnitId.get(k).spouse ? CARD_COUPLE_W : CARD_SINGLE_W;
+                        const ky = shelfStartY + r * rowPitch;
+                        positions.set(k, { x: shelfColX[c], y: ky, w: kw, h: CARD_H, gen: g + 1 });
+                        anchorYs.push(ky + CARD_H / 2);
+
+                        if (isMultiCol && c > 0) {
+                            const edge = edgeByKey.get(`${unitId}->${k}`);
+                            if (edge) {
+                                edge.shelfRoute = {
+                                    channelY: ky - SHELF_GAP_Y * 0.55,
+                                    entryX: startX - COL_GAP * 0.38,
+                                    targetX: shelfColX[c] + Math.min(28, kw * 0.25),
+                                    targetY: ky
+                                };
+                            }
+                        }
+                    });
+
+                    const rows = Math.ceil(leafKids.length / cols);
+                    curY = shelfStartY + rows * rowPitch - (isMultiCol ? SHELF_GAP_Y : ROW_GAP);
+                    shelfGroups.push({ parentId: unitId, leafKids, cols });
+                }
+            });
 
             // Center parent vertically relative to its children (clamped inside its subtree band)
             const centerRef = anchorYs.length
@@ -471,7 +554,7 @@ window.FamilyGraph = (function() {
             const rp = positions.get(rootId);
             branchMarkers.push({
                 rootId,
-                label: BRANCH_LABELS[rootId] || `${byUnitId.get(rootId).name.split(' ').slice(-1)[0]} Branch`,
+                label: branchLabels.get(rootId) || `${byUnitId.get(rootId).name.split(' ').slice(-1)[0]} Branch`,
                 x: rp.x,
                 y: rp.y
             });
@@ -557,33 +640,71 @@ window.FamilyGraph = (function() {
             const ancestorUnits = new Set();
             const descendantUnits = new Set();
             const highlightedEdges = new Set();
+            const unitSides = new Map(); // unitId -> 'his' | 'her' | 'both'
+            const edgeSides = new Map(); // edgeId -> 'his' | 'her' | 'both'
 
-            // Walk UP both spouses' parents
-            const walkUp = (uId) => {
-                for (const edge of edges) {
-                    if (edge.toUnit !== uId) continue;
+            const mergeSide = (map, key, side) => {
+                if (side !== 'his' && side !== 'her') {
+                    if (!map.has(key)) map.set(key, 'both');
+                    return false;
+                }
+                const prev = map.get(key);
+                if (prev === side || prev === 'both') return false;
+                map.set(key, prev ? 'both' : side);
+                return true;
+            };
+
+            const incomingByTarget = new Map();
+            const outgoingBySource = new Map();
+            edges.forEach(edge => {
+                if (!incomingByTarget.has(edge.toUnit)) incomingByTarget.set(edge.toUnit, []);
+                incomingByTarget.get(edge.toUnit).push(edge);
+                if (!outgoingBySource.has(edge.fromUnit)) outgoingBySource.set(edge.fromUnit, []);
+                outgoingBySource.get(edge.fromUnit).push(edge);
+            });
+
+            // Walk UP both spouses' parents.
+            // Color starts from the first father/mother split (father='his'/blue, mother='her'/pink)
+            // and flows through the entire upstream side.
+            const walkUp = (uId, inheritedSide) => {
+                const inc = incomingByTarget.get(uId) || [];
+                for (const edge of inc) {
                     highlightedEdges.add(edge.id);
-                    if (!ancestorUnits.has(edge.fromUnit)) {
+                    let side = inheritedSide;
+                    if (!side && (inc.length > 1 || uId !== focusUnitId) && (edge.calling === 'his' || edge.calling === 'her')) {
+                        side = edge.calling;
+                    }
+                    const effective = side || 'both';
+                    mergeSide(edgeSides, edge.id, effective);
+                    const sideChanged = mergeSide(unitSides, edge.fromUnit, effective);
+                    const isNew = !ancestorUnits.has(edge.fromUnit);
+                    if (isNew || sideChanged) {
                         ancestorUnits.add(edge.fromUnit);
-                        walkUp(edge.fromUnit);
+                        walkUp(edge.fromUnit, side);
                     }
                 }
             };
 
-            // Walk DOWN all children
-            const walkDown = (uId) => {
-                for (const edge of edges) {
-                    if (edge.fromUnit !== uId) continue;
+            // Walk DOWN all children.
+            // Each adjacent child sets the color of its entire following branch:
+            // son ('his') -> blue, daughter ('her') -> pink.
+            const walkDown = (uId, inheritedSide) => {
+                const out = outgoingBySource.get(uId) || [];
+                for (const edge of out) {
                     highlightedEdges.add(edge.id);
-                    if (!descendantUnits.has(edge.toUnit)) {
+                    const side = inheritedSide || (edge.calling === 'his' || edge.calling === 'her' ? edge.calling : 'both');
+                    mergeSide(edgeSides, edge.id, side);
+                    const sideChanged = mergeSide(unitSides, edge.toUnit, side);
+                    const isNew = !descendantUnits.has(edge.toUnit);
+                    if (isNew || sideChanged) {
                         descendantUnits.add(edge.toUnit);
-                        walkDown(edge.toUnit);
+                        walkDown(edge.toUnit, side);
                     }
                 }
             };
 
-            walkUp(focusUnitId);
-            walkDown(focusUnitId);
+            walkUp(focusUnitId, null);
+            walkDown(focusUnitId, null);
 
             const highlightedUnits = new Set([focusUnitId, ...ancestorUnits, ...descendantUnits]);
             return {
@@ -591,6 +712,8 @@ window.FamilyGraph = (function() {
                 focusUnitId,
                 ancestorUnits,
                 descendantUnits,
+                unitSides,
+                edgeSides,
                 highlightedUnits,
                 highlightedEdges
             };
