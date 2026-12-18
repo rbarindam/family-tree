@@ -1,319 +1,712 @@
-html, body {
-  margin: unset;
-  background-color: #282828;
-  font-family: "Segoe UI", Tahoma, Geneva, Verdana, sans-serif;
-}
-@media (prefers-color-scheme: light) {
-  html, body {
-    background-color: #e2eaed;
-  }
-}
-html *, body * {
-  position: relative;
+/* ============================================================================
+ * Family Tree — Full-Tree Canvas Stylesheet
+ * Supports single-page full tree view with smooth pan/zoom, semantic overview
+ * zoom, dual-side ancestor/descendant highlighting, dimming, hover preview,
+ * and floating selection dock.
+ * ============================================================================ */
+
+.tree-viewport {
+    position: absolute;
+    inset: 0;
+    overflow: hidden;
+    cursor: grab;
+    touch-action: none;
+    user-select: none;
+    -webkit-user-select: none;
+    background-color: var(--bg-canvas);
+    background-image: radial-gradient(var(--bg-dot) 1.15px, transparent 1.15px);
+    background-size: 24px 24px;
 }
 
-label {
-  cursor: inherit;
+.tree-viewport.is-panning {
+    cursor: grabbing;
 }
 
-.card {
-  display: inline-flex;
-  flex-direction: row;
-  background: hsl(52, 30%, 10%) !important;
-  border-radius: 3mm;
-  box-shadow: 1px 2px 6px hsla(56, 10%, 10%, 0.1);
-  transition: all 120ms ease-out;
-  padding: 3mm;
-  padding-bottom: 4mm;
-  cursor: pointer;
+.tree-world {
+    position: absolute;
+    top: 0;
+    left: 0;
+    transform-origin: 0 0;
 }
-@media (prefers-color-scheme: light) {
-  .card {
-    background: hsl(38, 24%, 75%) !important;
-  }
+
+.tree-world.is-animating {
+    transition: transform 420ms cubic-bezier(0.22, 1, 0.36, 1);
 }
-.card:hover {
-  transform: scale(1.11) rotate(2deg);
-  box-shadow: 1px 6px 36px hsla(38, 40%, 90%, 0.25), 1px 6px 6px hsla(38, 70%, 70%, 0.25);
+
+/* Subtle generation guide lanes */
+.gen-lanes {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
 }
-@media (prefers-color-scheme: light) {
-  .card:hover {
-    box-shadow: 1px 6px 36px hsla(52, 20%, 20%, 0.4), 1px 6px 6px hsla(52, 20%, 20%, 0.4);
-  }
+
+.gen-lane {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    border-radius: 14px;
+    background: var(--bg-lane);
+    opacity: 0.7;
 }
-.card.is-focus {
-  box-shadow: 1px 2px 32px hsla(38, 90%, 76%, 0.4);
+
+.gen-lane:nth-child(even) {
+    opacity: 0;
 }
-@media (prefers-color-scheme: light) {
-  .card.is-focus {
-    box-shadow: 1px 2px 32px hsla(52, 90%, 46%, 0.7);
-  }
+
+.gen-header {
+    position: absolute;
+    top: 14px;
+    text-align: center;
+    font-size: 11px;
+    font-weight: 650;
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+    color: var(--text-muted);
+    opacity: 0.72;
+    pointer-events: none;
+    white-space: nowrap;
 }
-.card.is-focus:hover {
-  box-shadow: 1px 2px 4px hsla(38, 90%, 56%, 0.2), 1px 2px 48px hsla(38, 90%, 76%, 0.4), 1px 2px 72px hsla(38, 90%, 96%, 0.2);
+
+.branch-tag {
+    position: absolute;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 2px 8px;
+    border-radius: var(--radius-pill);
+    background: var(--bg-surface);
+    border: 1px solid var(--border-subtle);
+    font-size: 10px;
+    font-weight: 650;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--text-secondary);
+    pointer-events: none;
+    white-space: nowrap;
+    transform: translateY(-100%);
+    margin-top: -5px;
 }
-@media (prefers-color-scheme: light) {
-  .card.is-focus:hover {
-    box-shadow: 1px 2px 4px hsla(52, 70%, 36%, 0.7), 1px 2px 48px hsla(52, 50%, 26%, 0.7), 1px 2px 72px hsla(52, 30%, 16%, 0.3);
-  }
+
+.branch-tag::before {
+    content: "";
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--accent);
 }
-.card .body {
-  width: 3cm;
-  word-wrap: break-word;
+
+/* ============================================================================
+ * SVG Edge Layer
+ * ============================================================================ */
+
+.tree-edges {
+    position: absolute;
+    top: 0;
+    left: 0;
+    overflow: visible;
+    pointer-events: none;
+    z-index: 1;
 }
-.card .body .avatar {
-  height: 4cm;
-  background-size: cover;
-  background-position: center;
-  border-radius: 2mm;
+
+.edge-group {
+    transition: opacity 250ms ease;
 }
-.card .body .avatar[aria-nodp]::after {
-  content: attr(aria-nodp);
-  font-size: 1.5cm;
-  color: aliceblue;
-  transform: scaleX(0.85);
-  position: absolute;
-  inset: 50% auto auto 50%;
-  transform: translate(-50%, -50%);
+
+.edge-path {
+    fill: none;
+    stroke-width: 2.1;
+    stroke-linecap: round;
+    opacity: 0.56;
+    transition: opacity 250ms ease, stroke-width 220ms ease, filter 220ms ease;
 }
-.card .body:not(:last-child) .avatar {
-  border-radius: 2mm 0 0 2mm;
+
+.edge-path.his {
+    stroke: var(--line-his);
 }
-.card .body:not(:first-child) .avatar {
-  border-radius: 0 2mm 2mm 0;
+
+.edge-path.her {
+    stroke: var(--line-her);
 }
-.card .body .names {
-  display: flex;
-  flex-direction: column;
-  color: hsl(52, 24%, 85%);
-  margin-top: 1mm;
+
+.edge-path.neutral {
+    stroke: var(--line-neutral);
 }
-@media (prefers-color-scheme: light) {
-  .card .body .names {
-    color: hsl(38, 70%, 16%);
-  }
+
+.edge-path.is-bridge {
+    stroke-width: 2.3;
+    stroke-dasharray: 6 4;
+    opacity: 0.68;
 }
-.card .body .names .name {
-  font-weight: 300;
-  font-size: 11pt;
+
+.edge-port {
+    opacity: 0.72;
+    transition: opacity 250ms ease, r 220ms ease;
 }
-@media (prefers-color-scheme: light) {
-  .card .body .names .name {
-    font-weight: 500;
-  }
+
+.edge-port.his {
+    fill: var(--line-his);
 }
-.card .body .names .nickname {
-  font-weight: 400;
-  font-size: 8.5pt;
-  letter-spacing: 0.5px;
-  color: hsl(145, 60%, 70%);
+
+.edge-port.her {
+    fill: var(--line-her);
 }
-@media (prefers-color-scheme: light) {
-  .card .body .names .nickname {
-    color: #155e60;
+
+.edge-port.neutral {
+    fill: var(--line-neutral);
+}
+
+/* Highlight / dim edges */
+.tree-world.has-selection .edge-group:not(.is-highlighted) {
+    opacity: 0.065;
+}
+
+.tree-world.has-selection .edge-group.is-highlighted .edge-path {
+    opacity: 0.96;
+    stroke-width: 3;
+    filter: drop-shadow(0 0 5px currentColor);
+}
+
+.tree-world.has-selection .edge-group.is-highlighted .edge-path.his {
+    filter: drop-shadow(0 0 5px rgba(102, 152, 211, 0.55));
+}
+
+.tree-world.has-selection .edge-group.is-highlighted .edge-path.her {
+    filter: drop-shadow(0 0 5px rgba(197, 101, 221, 0.55));
+}
+
+.tree-world.has-selection .edge-group.is-highlighted .edge-port {
+    opacity: 1;
+}
+
+.tree-world.has-selection .edge-group.is-path-edge .edge-path {
+    stroke: var(--line-path-color);
+    stroke-width: 3.6;
+    stroke-dasharray: none;
+    opacity: 1;
+    filter: drop-shadow(0 0 7px rgba(246, 201, 95, 0.65));
+}
+
+.tree-world.has-selection .edge-group.is-path-edge .edge-port {
+    fill: var(--line-path-color);
+    opacity: 1;
+}
+
+/* ============================================================================
+ * Couple / Person Node Cards
+ * ============================================================================ */
+
+.tree-nodes {
+    position: absolute;
+    inset: 0;
+    z-index: 2;
+}
+
+.tree-card {
+    position: absolute;
+    display: flex;
+    flex-direction: row;
+    align-items: stretch;
+    gap: 5px;
+    padding: 5px;
+    border-radius: 10px;
+    background: var(--card-bg);
+    border: 1px solid var(--card-border);
+    box-shadow: var(--card-shadow);
+    cursor: pointer;
+    transform-origin: center center;
+    transition:
+        opacity 260ms ease,
+        filter 260ms ease,
+        transform 170ms cubic-bezier(0.22, 1, 0.36, 1),
+        box-shadow 200ms ease,
+        border-color 200ms ease,
+        background-color 200ms ease;
+}
+
+.tree-card:hover {
+    z-index: 30;
+    background: var(--card-bg-elevated);
+    transform: scale(1.075) rotate(1.1deg);
+    box-shadow: var(--card-hover-shadow);
+}
+
+.person-half {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 7px;
+    flex: 1;
+    min-width: 0;
+    padding: 2px;
+    border-radius: 7px;
+    transition: background-color 150ms ease, box-shadow 150ms ease;
+}
+
+.tree-card.is-couple .person-half:first-child {
+    padding-right: 6px;
+    border-right: 1px solid var(--card-border);
+    border-top-right-radius: 0;
+    border-bottom-right-radius: 0;
+}
+
+.tree-card.is-couple .person-half:last-child {
+    padding-left: 4px;
+    border-top-left-radius: 0;
+    border-bottom-left-radius: 0;
+}
+
+.person-half:hover {
+    background: var(--border-subtle);
+}
+
+.person-half.is-selected-person {
+    box-shadow: inset 0 0 0 1.5px var(--focus-ring);
+    background: var(--accent-soft);
+}
+
+.person-half .avatar-box {
+    width: 36px;
+    height: 36px;
+    border-radius: 6px;
+}
+
+.person-half .avatar-box[data-initials]::after {
+    font-size: 12.5px;
+}
+
+.person-info {
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    min-width: 0;
+    flex: 1;
+    gap: 1px;
+    line-height: 1.15;
+}
+
+.person-name {
+    font-size: 11.2px;
+    font-weight: 560;
+    color: var(--card-text);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+:root[data-theme="light"] .person-name {
+    font-weight: 620;
+}
+
+.person-nick {
+    font-size: 9.4px;
+    font-weight: 550;
+    color: var(--card-nick);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    letter-spacing: 0.01em;
+}
+
+.person-meta {
+    font-size: 8.6px;
+    font-weight: 520;
+    color: var(--card-meta);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.person-meta.is-late {
+    color: var(--card-late);
+}
+
+.kid-count-dot {
+    position: absolute;
+    right: -7px;
+    top: 50%;
+    transform: translateY(-50%);
+    width: 14px;
+    height: 14px;
+    border-radius: 50%;
+    background: var(--bg-surface-solid);
+    border: 1px solid var(--border-strong);
+    color: var(--text-secondary);
+    font-size: 8px;
+    font-weight: 700;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    pointer-events: none;
+    z-index: 2;
+}
+
+/* Highlight / dim states — no DOM re-render! */
+.tree-world.has-selection .tree-card:not(.is-highlighted):not(.is-focus) {
+    opacity: 0.2;
+    filter: grayscale(0.55) brightness(0.88);
+}
+
+.tree-world.has-selection .tree-card:not(.is-highlighted):not(.is-focus):hover {
+    opacity: 0.94;
+    filter: none;
+}
+
+.tree-card.is-ancestor {
+    border-color: var(--line-ancestor-ring);
+    box-shadow: 0 0 0 1px var(--line-ancestor-ring), 0 4px 16px rgba(102, 152, 211, 0.22);
+}
+
+.tree-card.is-descendant {
+    border-color: var(--line-descendant-ring);
+    box-shadow: 0 0 0 1px var(--line-descendant-ring), 0 4px 16px rgba(197, 101, 221, 0.22);
+}
+
+.tree-card.is-path-node {
+    border-color: var(--line-path-ring);
+    box-shadow: 0 0 0 1.5px var(--line-path-ring), 0 0 18px rgba(246, 201, 95, 0.34);
+}
+
+.tree-card.is-focus {
+    z-index: 12;
+    background: var(--card-bg-elevated);
+    border-color: var(--focus-ring);
+    box-shadow: var(--focus-glow);
+}
+
+.tree-card.is-focus:hover {
+    z-index: 32;
+    box-shadow: var(--focus-glow), var(--card-hover-shadow);
+}
+
+/* Semantic Zoom — overview polish when zoomed far out */
+.tree-world.is-overview .person-nick,
+.tree-world.is-overview .person-meta,
+.tree-world.is-overview .kid-count-dot {
+    opacity: 0;
+}
+
+.tree-world.is-overview .person-name {
+    font-size: 13.5px;
+    font-weight: 680;
+    white-space: normal;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    line-height: 1.08;
+}
+
+.tree-world.is-overview .gen-header {
+    font-size: 14px;
+}
+
+/* ============================================================================
+ * Overview Hover Preview Card (full original portrait aesthetic!)
+ * ============================================================================ */
+
+.hover-preview {
+    position: fixed;
+    z-index: 150;
+    pointer-events: none;
+    display: flex;
+    flex-direction: row;
+    gap: 8px;
+    padding: 9px 9px 11px;
+    border-radius: 14px;
+    background: var(--card-bg-elevated);
+    border: 1px solid var(--border-strong);
+    box-shadow: 0 18px 46px rgba(0, 0, 0, 0.48), 0 2px 10px rgba(0, 0, 0, 0.3);
+    transition: opacity 110ms ease;
+}
+
+.hover-preview.is-hidden {
+    opacity: 0;
+    visibility: hidden;
+}
+
+.preview-person {
+    width: 112px;
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+}
+
+.preview-person .avatar-box {
+    width: 112px;
+    height: 136px;
+    border-radius: 9px;
+}
+
+.preview-person .avatar-box[data-initials]::after {
+    font-size: 40px;
+}
+
+.hover-preview.is-couple .preview-person:first-child .avatar-box {
+    border-radius: 9px 2px 2px 9px;
+}
+
+.hover-preview.is-couple .preview-person:last-child .avatar-box {
+    border-radius: 2px 9px 9px 2px;
+}
+
+.preview-name {
+    font-size: 12.5px;
     font-weight: 600;
-  }
-}
-.card .body .footnotes {
-  display: flex;
-  flex-direction: row-reverse;
-  justify-content: flex-end;
-  gap: 2px;
-  font-weight: 500;
-  font-size: 7pt;
-  color: hsl(52, 40%, 45%);
-}
-@media (prefers-color-scheme: light) {
-  .card .body .footnotes {
-    color: #4b122f;
-  }
-}
-.card .body .footnotes .life:not(:empty) + .gender::after {
-  content: ",";
+    color: var(--card-text);
+    line-height: 1.2;
 }
 
-.menubar {
-  margin: 3mm 12mm;
-  height: 21mm;
-  display: flex;
-  flex-direction: row;
-  align-items: flex-start;
-  gap: 7mm;
-}
-.menubar .searchbar .searchbox {
-  all: unset;
-  box-sizing: border-box;
-  padding: 3mm 12mm 3.7055555556mm 12mm;
-  width: 5in;
-  background: #212121;
-  border: solid 1px #181818;
-  border-radius: 2mm;
-  box-shadow: 1px 2px 4px rgba(21, 21, 21, 0.5);
-  transition: all 120ms ease;
-  color: #c0c0c0;
-}
-.menubar .searchbar .searchbox:hover, .menubar .searchbar .searchbox:focus {
-  box-shadow: 2px 4px 8px rgba(21, 21, 21, 0.5);
-}
-@media (prefers-color-scheme: light) {
-  .menubar .searchbar .searchbox {
-    background-color: #f4fafc;
-    border-color: #dce8eb;
-    box-shadow: 1px 2px 4px rgba(81, 88, 90, 0.5);
-  }
-  .menubar .searchbar .searchbox:hover, .menubar .searchbar .searchbox:focus {
-    box-shadow: 2px 4px 8px rgba(81, 88, 90, 0.5);
-  }
-}
-@media (prefers-color-scheme: light) {
-  .menubar .searchbar .searchbox {
-    color: #343d40;
-  }
-}
-.menubar .searchbar .searchbox ~ label[for^=search] {
-  position: absolute;
-  top: 3.3527777778mm;
-  left: 4mm;
-  color: #727272;
-  cursor: pointer;
-}
-.menubar .searchbar .searchbox ~ label[for^=search].clear-search {
-  left: unset;
-  right: 4mm;
-}
-.menubar .searchbar .searchbox:-moz-placeholder-shown ~ #clear-search {
-  display: none;
-}
-.menubar .searchbar .searchbox:placeholder-shown ~ #clear-search {
-  display: none;
-}
-.menubar .search-results {
-  display: flex;
-  flex-direction: row;
-  justify-content: flex-start;
-  flex-wrap: wrap;
-  gap: 2mm;
-  color: #c0c0c0;
-}
-@media (prefers-color-scheme: light) {
-  .menubar .search-results {
-    color: #343d40;
-  }
-}
-@media screen and (max-width: 720px) {
-  .menubar .search-results {
-    justify-content: flex-start;
-  }
+.preview-nick {
+    font-size: 11px;
+    font-weight: 560;
+    color: var(--card-nick);
 }
 
-.buttons {
-  display: flex;
-  flex-direction: row;
-  justify-content: flex-start;
-  gap: 1cm;
-}
-.buttons .button {
-  all: unset;
-  box-sizing: border-box;
-  padding: 3mm 12mm 3.7055555556mm 12mm;
-  color: #c0c0c0;
-  cursor: pointer;
-  text-transform: uppercase;
-  background: #212121;
-  border: solid 1px #181818;
-  border-radius: 2mm;
-  box-shadow: 1px 2px 4px rgba(21, 21, 21, 0.5);
-  transition: all 120ms ease;
-  display: flex;
-  flex-direction: row;
-  align-items: center;
-  gap: 2mm;
-}
-.buttons .button:hover, .buttons .button:focus {
-  box-shadow: 2px 4px 8px rgba(21, 21, 21, 0.5);
-}
-@media (prefers-color-scheme: light) {
-  .buttons .button {
-    background-color: #f4fafc;
-    border-color: #dce8eb;
-    box-shadow: 1px 2px 4px rgba(81, 88, 90, 0.5);
-  }
-  .buttons .button:hover, .buttons .button:focus {
-    box-shadow: 2px 4px 8px rgba(81, 88, 90, 0.5);
-  }
-}
-.buttons .button .icon {
-  padding-top: 3pt;
+.preview-meta {
+    font-size: 10px;
+    color: var(--card-meta);
+    line-height: 1.25;
 }
 
-.menubar .search-results a:link, .menubar .search-results a:visited, .menubar .search-results a:focus {
-  all: unset;
-  cursor: pointer;
-  color: inherit;
-  font-size: 9pt;
-  padding: 2pt 7pt;
-  background: #212121;
-  border: solid 1px #181818;
-  border-radius: 2mm;
-  box-shadow: 1px 2px 4px rgba(21, 21, 21, 0.5);
-  transition: all 120ms ease;
-}
-.menubar .search-results a:link:hover, .menubar .search-results a:link:focus, .menubar .search-results a:visited:hover, .menubar .search-results a:visited:focus, .menubar .search-results a:focus:hover, .menubar .search-results a:focus:focus {
-  box-shadow: 2px 4px 8px rgba(21, 21, 21, 0.5);
-}
-@media (prefers-color-scheme: light) {
-  .menubar .search-results a:link, .menubar .search-results a:visited, .menubar .search-results a:focus {
-    background-color: #f4fafc;
-    border-color: #dce8eb;
-    box-shadow: 1px 2px 4px rgba(81, 88, 90, 0.5);
-  }
-  .menubar .search-results a:link:hover, .menubar .search-results a:link:focus, .menubar .search-results a:visited:hover, .menubar .search-results a:visited:focus, .menubar .search-results a:focus:hover, .menubar .search-results a:focus:focus {
-    box-shadow: 2px 4px 8px rgba(81, 88, 90, 0.5);
-  }
-}
-.menubar .search-results a:link .nickname, .menubar .search-results a:visited .nickname, .menubar .search-results a:focus .nickname {
-  filter: brightness(60%);
+.preview-meta.is-late {
+    color: var(--card-late);
 }
 
-.app-links {
-  position: fixed;
-  top: 3mm;
-  right: 3mm;
-  z-index: 9;
-}
-.app-links a:link, .app-links a:visited, .app-links a:focus {
-  all: unset;
-  cursor: pointer;
-  color: #c0c0c0;
-}
-.app-links a:link.family-link, .app-links a:visited.family-link, .app-links a:focus.family-link {
-  border-radius: 0 0 0 100%;
+/* ============================================================================
+ * Floating Bottom-Left Zoom Controls & Legend
+ * ============================================================================ */
+
+.tree-controls {
+    position: fixed;
+    left: 14px;
+    bottom: 14px;
+    z-index: 90;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 8px;
 }
 
-#tree {
-  display: flex;
-  flex-direction: row;
-  flex-wrap: nowrap;
-  padding-bottom: 12mm;
+.legend-pill {
+    display: flex;
+    align-items: center;
+    gap: 11px;
+    padding: 5px 11px;
+    font-size: 11px;
+    color: var(--text-secondary);
 }
-#tree .block {
-  display: inline-flex;
-  flex-direction: row;
-  flex-wrap: nowrap;
-  align-items: center;
-  gap: 12mm;
+
+.legend-item {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    white-space: nowrap;
 }
-#tree .block.parent .row.them {
-  align-items: flex-end;
+
+.legend-swatch {
+    width: 13px;
+    height: 3px;
+    border-radius: 2px;
 }
-#tree .block.kids {
-  flex-direction: row-reverse;
+
+.legend-swatch.his {
+    background: var(--line-his);
 }
-#tree .block.kids .row.them {
-  align-items: flex-start;
+
+.legend-swatch.her {
+    background: var(--line-her);
 }
-#tree .row.them {
-  display: inline-flex;
-  flex-direction: column;
-  gap: 12mm;
-}/*# sourceMappingURL=tree.css.map */
+
+.legend-swatch.bridge {
+    background: repeating-linear-gradient(90deg, var(--line-neutral) 0 4px, transparent 4px 7px);
+}
+
+.zoom-bar {
+    display: inline-flex;
+    align-items: center;
+    padding: 3px;
+    gap: 1px;
+}
+
+.zoom-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 32px;
+    height: 30px;
+    border: 0;
+    border-radius: var(--radius-pill);
+    background: transparent;
+    color: var(--text-primary);
+    cursor: pointer;
+    transition: background-color 120ms ease;
+}
+
+.zoom-btn:hover {
+    background: var(--border-subtle);
+}
+
+.zoom-btn .icon {
+    width: 15px;
+    height: 15px;
+}
+
+.zoom-pct {
+    min-width: 48px;
+    height: 30px;
+    padding: 0 7px;
+    border: 0;
+    border-radius: var(--radius-pill);
+    background: transparent;
+    color: var(--text-secondary);
+    font-size: 11.5px;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    cursor: pointer;
+    transition: background-color 120ms ease, color 120ms ease;
+}
+
+.zoom-pct:hover {
+    background: var(--border-subtle);
+    color: var(--text-primary);
+}
+
+/* ============================================================================
+ * Selection Info Dock (Bottom Center)
+ * ============================================================================ */
+
+.selection-dock {
+    position: fixed;
+    left: 50%;
+    bottom: 14px;
+    transform: translateX(-50%);
+    z-index: 95;
+    display: flex;
+    align-items: center;
+    gap: 11px;
+    max-width: calc(100vw - 260px);
+    padding: 6px 8px 6px 8px;
+    border-radius: var(--radius-pill);
+    transition: opacity 200ms ease, transform 220ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.selection-dock.is-hidden {
+    opacity: 0;
+    transform: translate(-50%, 16px);
+    pointer-events: none;
+}
+
+.dock-avatar {
+    width: 34px;
+    height: 34px;
+    border-radius: 50%;
+    border: 1.5px solid var(--focus-ring);
+}
+
+.dock-avatar[data-initials]::after {
+    font-size: 12px;
+}
+
+.dock-text {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    line-height: 1.2;
+}
+
+.dock-title {
+    font-size: 13px;
+    font-weight: 620;
+    color: var(--text-primary);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.dock-sub {
+    font-size: 11px;
+    color: var(--text-secondary);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.dock-sub .dot-sep {
+    margin: 0 5px;
+    opacity: 0.5;
+}
+
+.dock-actions {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    flex-shrink: 0;
+}
+
+.dock-close {
+    width: 30px;
+    height: 30px;
+    padding: 0;
+    border: 0;
+    border-radius: 50%;
+    background: transparent;
+    color: var(--text-secondary);
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    transition: background-color 120ms ease, color 120ms ease;
+}
+
+.dock-close:hover {
+    background: var(--border-subtle);
+    color: var(--text-primary);
+}
+
+.dock-close .icon {
+    width: 15px;
+    height: 15px;
+}
+
+.tree-hint {
+    position: fixed;
+    right: 14px;
+    bottom: 16px;
+    z-index: 80;
+    padding: 5px 10px;
+    font-size: 11px;
+    color: var(--text-muted);
+    pointer-events: none;
+}
+
+/* ============================================================================
+ * Responsive adjustments
+ * ============================================================================ */
+
+@media (max-width: 960px) {
+    .tree-hint {
+        display: none;
+    }
+
+    .selection-dock {
+        max-width: calc(100vw - 24px);
+        bottom: 62px;
+    }
+}
+
+@media (max-width: 640px) {
+    .legend-pill {
+        display: none;
+    }
+
+    .selection-dock {
+        flex-wrap: wrap;
+        border-radius: var(--radius-lg);
+        padding: 8px 10px;
+        gap: 8px;
+    }
+
+    .dock-actions {
+        width: 100%;
+        justify-content: flex-end;
+    }
+}

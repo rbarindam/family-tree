@@ -370,11 +370,11 @@ const people = [{
 }, {
     id: 'prafulla',
     name: 'Prafulla Kar',
-    parent: 'amulya',
     kids: ['pradip', 'runu', 'jhunu', 'satyajit'],
     spouse: {
         id: 'jyotshna',
-        name: 'Jyotshna Kar'
+        name: 'Jyotshna Kar',
+        parent: 'amulya'
     },
     life: 'Assam'
 }, {
@@ -591,6 +591,7 @@ const people = [{
     parent: 'sujata'
 }, {
     id: 'smriti',
+    gender: 'Female',
     name: 'Smriti Deb Sharma',
     parent: 'sujata'
 },
@@ -911,12 +912,12 @@ const people = [{
 }, {
     id: 'chirantan',
     name: 'Chirantan Sarkar',
-    parent: 'samarendu',
     nickname: 'Khokon',
     kids: ['sayantan'],
     spouse: {
         id: 'jui',
-        name: 'Jui Sarkar'
+        name: 'Jui Sarkar',
+        parent: 'samarendu'
     }
 }, {
     id: 'sayantan',
@@ -1000,9 +1001,21 @@ var data = {
         }
     })();
 
+    const colorForId = (id) => {
+        let hash = 0;
+        for (let i = 0; i < id.length; i++) {
+            hash = ((hash << 5) - hash) + id.charCodeAt(i);
+            hash |= 0;
+        }
+        const hue = Math.abs(hash) % 360;
+        const sat = 32 + (Math.abs(hash >> 8) % 19);
+        const light = 30 + (Math.abs(hash >> 16) % 16);
+        return `hsl(${hue}, ${sat}%, ${light}%)`;
+    };
+
     const doCommons = (self) => {
-        self.color = Object.randomColor();
-        self.image = `/db/images/${self.id}.jpg`;
+        self.color = colorForId(self.id);
+        self.image = `db/images/${self.id}.jpg`;
 
         if( self.late ) {
             if( !self.life ) self.life = "Expired";
