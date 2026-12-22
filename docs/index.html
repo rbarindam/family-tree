@@ -1,0 +1,380 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Family Tree — Interactive Explorer &amp; AI-Ready Template</title>
+    <meta name="description" content="A lightweight, zero-dependency, local-first family tree explorer with dual-side lineage highlighting, BFS relationship pathfinding, a localhost mini server, and deterministic AI skills.">
+    <script>
+        (function() {
+            var theme = null;
+            try { theme = localStorage.getItem('family-tree-docs-theme'); } catch (_) {}
+            if (!theme && window.matchMedia) {
+                theme = window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
+            }
+            document.documentElement.setAttribute('data-theme', theme || 'dark');
+        })();
+    </script>
+    <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+    <header class="site-header">
+        <div class="header-inner">
+            <a class="brand" href="#top">
+                <span class="brand-mark" aria-hidden="true">
+                    <svg viewBox="0 0 24 24">
+                        <circle cx="5" cy="12" r="2.3"/>
+                        <circle cx="19" cy="6" r="2.3"/>
+                        <circle cx="19" cy="18" r="2.3"/>
+                        <path d="M7.3 12h4.2c1.6 0 2-6 4.3-6h.9"/>
+                        <path d="M11.5 12c2.3 0 2.7 6 5.2 6"/>
+                    </svg>
+                </span>
+                <span class="brand-name">Family Tree</span>
+            </a>
+
+            <nav class="header-nav" aria-label="Primary">
+                <a href="#features">Features</a>
+                <a href="#showcase">Showcase</a>
+                <a href="#skills">AI Skills</a>
+                <a href="#privacy">Privacy</a>
+                <a href="#quickstart">Quick Start</a>
+            </nav>
+
+            <div class="header-actions">
+                <a class="btn btn-ghost btn-sm" href="https://github.com/rbarindam/family-tree" target="_blank" rel="noopener noreferrer">
+                    <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                        <path d="M9 19c-4.3 1.4-4.3-2.5-6-3m12 5v-3.5c0-1 .1-1.4-.5-2 2.8-.3 5.5-1.4 5.5-6a4.6 4.6 0 0 0-1.3-3.2 4.2 4.2 0 0 0-.1-3.2s-1.1-.3-3.5 1.3a12.3 12.3 0 0 0-6.2 0C6.5 2.8 5.4 3.1 5.4 3.1a4.2 4.2 0 0 0-.1 3.2A4.6 4.6 0 0 0 4 9.5c0 4.6 2.7 5.7 5.5 6-.6.6-.6 1.2-.5 2V21"/>
+                    </svg>
+                    <span>GitHub</span>
+                </a>
+                <button type="button" id="theme-toggle" class="icon-btn" aria-label="Toggle light and dark theme" title="Toggle theme">
+                    <svg class="icon moon-icon" viewBox="0 0 24 24" aria-hidden="true">
+                        <path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8Z"/>
+                    </svg>
+                    <svg class="icon sun-icon" viewBox="0 0 24 24" aria-hidden="true">
+                        <circle cx="12" cy="12" r="4.2"/>
+                        <path d="M12 2.5v2.2M12 19.3v2.2M4.9 4.9l1.6 1.6M17.5 17.5l1.6 1.6M2.5 12h2.2M19.3 12h2.2M4.9 19.1l1.6-1.6M17.5 6.5l1.6-1.6"/>
+                    </svg>
+                </button>
+            </div>
+        </div>
+    </header>
+
+    <main id="top">
+        <!-- Hero -->
+        <section class="hero">
+            <div class="container hero-grid">
+                <div class="hero-copy">
+                    <div class="eyebrow">
+                        <span class="eyebrow-dot"></span>
+                        Zero Dependencies · Local-First · AI-Skill Ready
+                    </div>
+                    <h1>Map multi-branch families. Keep every personal detail private.</h1>
+                    <p class="hero-subtitle">
+                        An interactive, single-canvas family tree explorer with dual-side lineage highlighting,
+                        shortest-path relationship tracing, a lightweight <code>localhost</code> launcher, and
+                        deterministic Python skills built so even tiny on-device models can update your tree safely.
+                    </p>
+                    <div class="hero-cta">
+                        <a class="btn btn-accent" href="#quickstart">Get Started</a>
+                        <a class="btn" href="#showcase">Explore Screenshots</a>
+                    </div>
+                    <div class="hero-meta">
+                        <span class="meta-pill"><span class="swatch his"></span> Father / Son lineage</span>
+                        <span class="meta-pill"><span class="swatch her"></span> Mother / Daughter lineage</span>
+                        <span class="meta-pill"><span class="swatch bridge"></span> Cross-branch bridges</span>
+                    </div>
+                </div>
+
+                <div class="hero-stats-row" aria-label="Demo dataset summary">
+                    <div class="stat-chip">
+                        <strong>0</strong>
+                        <span>External JS packages</span>
+                    </div>
+                    <div class="stat-chip">
+                        <strong>2</strong>
+                        <span>Views · Tree &amp; Link</span>
+                    </div>
+                    <div class="stat-chip">
+                        <strong>7</strong>
+                        <span>Built-in AI skills</span>
+                    </div>
+                    <div class="stat-chip">
+                        <strong>100%</strong>
+                        <span>Private data outside Git</span>
+                    </div>
+                </div>
+            </div>
+
+            <div class="container hero-preview-wrap">
+                <div class="browser-frame">
+                    <div class="browser-chrome">
+                        <div class="traffic-lights" aria-hidden="true">
+                            <span></span><span></span><span></span>
+                        </div>
+                        <div class="address-bar">http://localhost:8765/#focus=danielcarter</div>
+                        <div class="frame-badge">Sample Demo Data</div>
+                    </div>
+                    <button type="button" class="screenshot-btn" data-lightbox="assets/tree-highlight-dark.png" data-caption="Dual-side ancestor and descendant highlighting across 3 interconnected fictional branches (dark theme).">
+                        <img src="assets/tree-highlight-dark.png" alt="Family Tree app highlighting Daniel Carter's ancestors across two branches in blue and violet and descendants through Generation V in dark theme" width="1440" height="860">
+                    </button>
+                </div>
+            </div>
+        </section>
+
+        <!-- Features -->
+        <section id="features" class="section">
+            <div class="container">
+                <div class="section-head">
+                    <div class="section-eyebrow">What Makes It Special</div>
+                    <h2>Built for readability at any family size</h2>
+                    <p>No bloated frameworks, no cloud lock-in, no messy re-renders. Just pure HTML, CSS, vanilla JS, and Python stdlib.</p>
+                </div>
+
+                <div class="bento-grid">
+                    <article class="bento-card">
+                        <div class="bento-icon his">
+                            <svg class="icon" viewBox="0 0 24 24"><rect x="3" y="4" width="6" height="5" rx="1.5"/><rect x="15" y="3" width="6" height="5" rx="1.5"/><rect x="15" y="16" width="6" height="5" rx="1.5"/><path d="M9 6.5h3c1.5 0 1.5 12 3 12M12 6.5h3"/></svg>
+                        </div>
+                        <h3>Single-Canvas Full Tree</h3>
+                        <p>Every generation aligns in clean Gen I–V lanes with smooth pan, scroll/pinch zoom, semantic overview zoom, leaf shelves, and hover portrait previews.</p>
+                    </article>
+
+                    <article class="bento-card">
+                        <div class="bento-icon her">
+                            <svg class="icon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M19 5l-2 2M7 17l-2 2"/></svg>
+                        </div>
+                        <h3>Dual-Side Highlighting</h3>
+                        <p>Click any person to trace both paternal and maternal ancestor lineages left and all descendants right — softly dimming unrelated branches with zero DOM redraws.</p>
+                    </article>
+
+                    <article class="bento-card">
+                        <div class="bento-icon gold">
+                            <svg class="icon" viewBox="0 0 24 24"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>
+                        </div>
+                        <h3>Shortest-Path Link Finder</h3>
+                        <p>BFS finds the shortest relationship chain between any two relatives and renders a glowing zigzag diagram with color-coded arrows, Swap, and Highlight on Tree.</p>
+                    </article>
+
+                    <article class="bento-card">
+                        <div class="bento-icon teal">
+                            <svg class="icon" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg>
+                        </div>
+                        <h3>One-Click Localhost Server</h3>
+                        <p>Double-click <code>Start-Family-Tree.command</code> to start the zero-dependency Python server, wait for readiness, and open <code>http://localhost:8765/</code> automatically.</p>
+                    </article>
+
+                    <article class="bento-card">
+                        <div class="bento-icon green">
+                            <svg class="icon" viewBox="0 0 24 24"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+                        </div>
+                        <h3>Private by Design</h3>
+                        <p>Keep the template public and store personal <code>data.js</code> and portraits in iCloud Drive or any local folder. Virtual unnamed parents automatically infer surnames for branch labels.</p>
+                    </article>
+
+                    <article class="bento-card">
+                        <div class="bento-icon orange">
+                            <svg class="icon" viewBox="0 0 24 24"><path d="m12 3-1.9 5.8a2 2 0 0 1-1.3 1.3L3 12l5.8 1.9a2 2 0 0 1 1.3 1.3L12 21l1.9-5.8a2 2 0 0 1 1.3-1.3L21 12l-5.8-1.9a2 2 0 0 1-1.3-1.3L12 3z"/></svg>
+                        </div>
+                        <h3>Skills for Even Small Models</h3>
+                        <p>Focused <code>.agents/skills/</code> runbooks wrap a backup-safe, validated Python CLI — turning plain English prompts into one atomic command with automatic undo.</p>
+                    </article>
+                </div>
+            </div>
+        </section>
+
+        <!-- Interactive Showcase -->
+        <section id="showcase" class="section section-alt">
+            <div class="container">
+                <div class="section-head">
+                    <div class="section-eyebrow">Live Interface Showcase</div>
+                    <h2>Two views, two warm themes</h2>
+                    <p>Every screenshot below is generated directly from the fictional sample dataset saved in <code>/docs/demo/db</code>.</p>
+                </div>
+
+                <div class="tabs" role="tablist" aria-label="App screenshots">
+                    <button type="button" class="tab-btn is-active" role="tab" aria-selected="true" data-img="assets/tree-highlight-dark.png" data-url="http://localhost:8765/#focus=danielcarter" data-caption="Dual-side highlight: click Daniel Carter to illuminate Carter ancestors, Okafor spouse ancestors (with virtual unnamed root inferring 'Okafor Branch'), and descendants through Generation V.">Lineage Highlight</button>
+                    <button type="button" class="tab-btn" role="tab" aria-selected="false" data-img="assets/tree-dark.png" data-url="http://localhost:8765/#tree" data-caption="Full tree overview (dark theme): 52 fictional relatives across 5 generations, 3 interconnected branches, dashed cross-branch marriages, and crisp initials fallback.">Full Tree · Dark</button>
+                    <button type="button" class="tab-btn" role="tab" aria-selected="false" data-img="assets/tree-light.png" data-url="http://localhost:8765/#tree" data-caption="Full tree overview (light theme): parchment cards on a soft sky canvas with instant system theme matching and manual toggle.">Full Tree · Light</button>
+                    <button type="button" class="tab-btn" role="tab" aria-selected="false" data-img="assets/link-dark.png" data-url="http://localhost:8765/#link/leocarter/freyaweber" data-caption="Find Link (dark theme): 7-step shortest path across Carter and Bennett branches in a snake zigzag with luminous color-coded SVG arrows.">Find Link · Dark</button>
+                    <button type="button" class="tab-btn" role="tab" aria-selected="false" data-img="assets/link-light.png" data-url="http://localhost:8765/#link/leocarter/freyaweber" data-caption="Find Link (light theme): click any card to jump back and frame that relative directly on the main canvas.">Find Link · Light</button>
+                </div>
+
+                <div class="browser-frame showcase-frame">
+                    <div class="browser-chrome">
+                        <div class="traffic-lights" aria-hidden="true">
+                            <span></span><span></span><span></span>
+                        </div>
+                        <div class="address-bar" id="showcase-url">http://localhost:8765/#focus=danielcarter</div>
+                        <div class="frame-badge">Click image to enlarge</div>
+                    </div>
+                    <button type="button" class="screenshot-btn" id="showcase-open" data-lightbox="assets/tree-highlight-dark.png" data-caption="Dual-side highlight: click Daniel Carter to illuminate Carter ancestors, Okafor spouse ancestors (with virtual unnamed root inferring 'Okafor Branch'), and descendants through Generation V.">
+                        <img id="showcase-img" src="assets/tree-highlight-dark.png" alt="Family Tree interface showcase" width="1440" height="860">
+                    </button>
+                </div>
+                <p class="showcase-caption" id="showcase-caption">
+                    Dual-side highlight: click Daniel Carter to illuminate Carter ancestors, Okafor spouse ancestors (with virtual unnamed root inferring 'Okafor Branch'), and descendants through Generation V.
+                </p>
+            </div>
+        </section>
+
+        <!-- AI Skills Explorer -->
+        <section id="skills" class="section">
+            <div class="container">
+                <div class="section-head">
+                    <div class="section-eyebrow">Deterministic AI Skills</div>
+                    <h2>Plain English in. Validated edits out.</h2>
+                    <p>
+                        Small local models break when asked to hand-edit a 1,000-line JavaScript database.
+                        These skills route natural prompts to a single stdlib Python command with automatic
+                        backups, disambiguation, relative-date math, and smart branch naming. Use them through
+                        an IDE; AI Skills are not currently accessible through the app UI.
+                    </p>
+                </div>
+
+                <div class="skills-explorer">
+                    <div class="prompt-list" id="prompt-list" role="listbox" aria-label="Example prompts">
+                        <!-- Populated from script.js -->
+                    </div>
+                    <div class="skill-detail-card">
+                        <div class="skill-meta-row">
+                            <span class="skill-badge" id="skill-name">family-tree-add-relative</span>
+                            <span class="safety-badge">Auto-backup · Atomic write · Validated</span>
+                        </div>
+                        <p class="skill-prompt-quote" id="skill-prompt">"y has q, p, s and p is a boy"</p>
+                        <div class="code-box">
+                            <div class="code-head">
+                                <span>Command</span>
+                                <button type="button" class="copy-btn" data-copy-target="skill-cmd">Copy</button>
+                            </div>
+                            <pre><code id="skill-cmd"></code></pre>
+                        </div>
+                        <div class="skill-outcome">
+                            <strong>What happens automatically</strong>
+                            <p id="skill-desc"></p>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </section>
+
+        <!-- Architecture & Privacy -->
+        <section id="privacy" class="section section-alt">
+            <div class="container">
+                <div class="section-head">
+                    <div class="section-eyebrow">Code / Data Separation</div>
+                    <h2>Publish the app without exposing a single name</h2>
+                    <p>Personal files live in iCloud Drive (or any private directory). Git only tracks code, skills, docs, and fictional demo data.</p>
+                </div>
+
+                <div class="arch-grid">
+                    <div class="arch-card">
+                        <div class="arch-title">
+                            <span class="arch-dot public"></span>
+                            Public Git Repository
+                        </div>
+                        <ul class="file-tree">
+                            <li><code>index.html</code> <span>Single-page app (Tree &amp; Link)</span></li>
+                            <li><code>scripts/</code> <span>Graph engine, layout, BFS, search</span></li>
+                            <li><code>styles/</code> <span>Static CSS with dark &amp; light themes</span></li>
+                            <li><code>server.py</code> <span>Zero-dependency localhost server</span></li>
+                            <li><code>Start-Family-Tree.command</code> <span>macOS one-click launcher</span></li>
+                            <li><code>.agents/skills/</code> <span>7 focused skills + Python CLI</span></li>
+                            <li><code>docs/demo/db/</code> <span>Fictional sample data for previews</span></li>
+                        </ul>
+                    </div>
+
+                    <div class="arch-bridge" aria-hidden="true">
+                        <div class="bridge-line"></div>
+                        <div class="bridge-pill">gitignored <code>db</code> symlink<br>or <code>--db &lt;path&gt;</code></div>
+                        <div class="bridge-line"></div>
+                    </div>
+
+                    <div class="arch-card is-private">
+                        <div class="arch-title">
+                            <span class="arch-dot private"></span>
+                            Private Folder (e.g. iCloud Drive)
+                        </div>
+                        <ul class="file-tree">
+                            <li><code>data.js</code> <span>Your real family graph</span></li>
+                            <li><code>images/*.jpg</code> <span>Optional portrait photos by ID</span></li>
+                            <li><code>.backups/</code> <span>Last 30 automatic snapshots</span></li>
+                        </ul>
+                        <p class="arch-note">
+                            Zero personal paths are hardcoded in the repository. If someone clones it without data,
+                            <code>index.html</code> displays a friendly setup card instead of crashing.
+                        </p>
+                    </div>
+                </div>
+            </div>
+        </section>
+
+        <!-- Quick Start -->
+        <section id="quickstart" class="section">
+            <div class="container">
+                <div class="section-head">
+                    <div class="section-eyebrow">Quick Start</div>
+                    <h2>Running locally in under a minute</h2>
+                    <p>Requires only Python 3 (zero <code>pip install</code> needed).</p>
+                </div>
+
+                <div class="steps-grid">
+                    <article class="step-card">
+                        <span class="step-num">01</span>
+                        <h3>Clone the template</h3>
+                        <div class="code-box compact">
+                            <button type="button" class="copy-btn" data-copy-text="git clone https://github.com/rbarindam/family-tree.git && cd family-tree">Copy</button>
+                            <pre><code>git clone https://github.com/rbarindam/family-tree.git
+cd family-tree</code></pre>
+                        </div>
+                    </article>
+
+                    <article class="step-card">
+                        <span class="step-num">02</span>
+                        <h3>Preview with sample data</h3>
+                        <div class="code-box compact">
+                            <button type="button" class="copy-btn" data-copy-text="python3 server.py --db docs/demo/db --open">Copy</button>
+                            <pre><code>python3 server.py --db docs/demo/db --open</code></pre>
+                        </div>
+                        <p class="step-note">Opens <code>http://localhost:8765/</code> with the 52-person fictional demo tree.</p>
+                    </article>
+
+                    <article class="step-card">
+                        <span class="step-num">03</span>
+                        <h3>Connect your own data</h3>
+                        <div class="code-box compact">
+                            <button type="button" class="copy-btn" data-copy-text='ln -s "$HOME/Library/Mobile Documents/com~apple~CloudDocs/Family Tree" db'>Copy</button>
+                            <pre><code>ln -s "$HOME/Library/Mobile Documents/com~apple~CloudDocs/Family Tree" db</code></pre>
+                        </div>
+                        <p class="step-note">Then double-click <code>Start-Family-Tree.command</code> anytime to launch in your browser.</p>
+                    </article>
+                </div>
+            </div>
+        </section>
+    </main>
+
+    <footer class="site-footer">
+        <div class="container footer-inner">
+            <div>
+                <strong>Family Tree</strong> · MIT License · Sample dataset stored permanently in <code>/docs/demo/db</code> for easy screenshot updates.
+            </div>
+            <div class="footer-links">
+                <a href="https://github.com/rbarindam/family-tree" target="_blank" rel="noopener noreferrer">Repository</a>
+                <a href="https://github.com/alectoraj/family-tree-template" target="_blank" rel="noopener noreferrer">Original Template Inspiration</a>
+            </div>
+        </div>
+    </footer>
+
+    <!-- Lightbox Modal -->
+    <div id="lightbox" class="lightbox is-hidden" role="dialog" aria-modal="true" aria-label="Screenshot preview">
+        <button type="button" class="lightbox-close" id="lightbox-close" aria-label="Close preview">&times;</button>
+        <div class="lightbox-content">
+            <img id="lightbox-img" src="" alt="">
+            <p id="lightbox-caption"></p>
+        </div>
+    </div>
+
+    <script src="script.js"></script>
+</body>
+</html>

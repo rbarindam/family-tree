@@ -1,0 +1,244 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta http-equiv="X-UA-Compatible" content="IE=edge">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Family Tree</title>
+    <script>
+        (function() {
+            var theme = null;
+            try { theme = localStorage.getItem('family-tree-theme'); } catch (_) {}
+            if (!theme && window.matchMedia) {
+                theme = window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
+            }
+            document.documentElement.setAttribute('data-theme', theme || 'dark');
+        })();
+    </script>
+    <link rel="stylesheet" href="styles/base.css">
+    <link rel="stylesheet" href="styles/tree.css">
+    <link rel="stylesheet" href="styles/link.css">
+</head>
+<body>
+    <!-- Shared Floating Top Bar -->
+    <header class="topbar">
+        <div class="topbar-left">
+            <nav class="mode-switch glass-pill" aria-label="View switch">
+                <button type="button" id="mode-tree" class="mode-btn is-active">
+                    <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                        <circle cx="5" cy="12" r="2.2"/>
+                        <circle cx="19" cy="6" r="2.2"/>
+                        <circle cx="19" cy="18" r="2.2"/>
+                        <path d="M7.2 12h4.3c1.6 0 2-6 4.3-6h1"/>
+                        <path d="M11.5 12c2.3 0 2.7 6 5.3 6"/>
+                    </svg>
+                    <span>Family Tree</span>
+                </button>
+                <button type="button" id="mode-link" class="mode-btn">
+                    <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                        <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/>
+                        <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/>
+                    </svg>
+                    <span>Find Link</span>
+                </button>
+            </nav>
+        </div>
+
+        <div class="topbar-center" id="global-search-wrap">
+            <div class="search-wrap">
+                <div class="search-field">
+                    <svg class="icon search-lead-icon" viewBox="0 0 24 24" aria-hidden="true">
+                        <circle cx="11" cy="11" r="7"/>
+                        <path d="m20 20-3.8-3.8"/>
+                    </svg>
+                    <input
+                        type="text"
+                        id="global-search-input"
+                        class="search-input"
+                        placeholder="Search by name or nickname…"
+                        autocomplete="off"
+                        spellcheck="false"
+                        aria-label="Search family tree"
+                    >
+                    <span class="search-kbd" aria-hidden="true">/</span>
+                    <button type="button" id="global-search-clear" class="search-clear" aria-label="Clear search">
+                        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                            <path d="M18 6 6 18M6 6l12 12"/>
+                        </svg>
+                    </button>
+                </div>
+                <div id="global-search-dropdown" class="search-dropdown" role="listbox"></div>
+            </div>
+        </div>
+
+        <div class="topbar-right">
+            <button type="button" id="btn-random" class="icon-btn" title="Highlight a random person">
+                <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                    <rect x="3" y="3" width="18" height="18" rx="4"/>
+                    <circle cx="8.5" cy="8.5" r="1.2" fill="currentColor" stroke="none"/>
+                    <circle cx="15.5" cy="8.5" r="1.2" fill="currentColor" stroke="none"/>
+                    <circle cx="12" cy="12" r="1.2" fill="currentColor" stroke="none"/>
+                    <circle cx="8.5" cy="15.5" r="1.2" fill="currentColor" stroke="none"/>
+                    <circle cx="15.5" cy="15.5" r="1.2" fill="currentColor" stroke="none"/>
+                </svg>
+                <span class="btn-label">Random</span>
+            </button>
+
+            <button type="button" id="btn-fit" class="icon-btn" title="Fit entire tree on screen (0)">
+                <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                    <path d="M4 9V5a1 1 0 0 1 1-1h4M20 9V5a1 1 0 0 0-1-1h-4M4 15v4a1 1 0 0 0 1 1h4M20 15v4a1 1 0 0 1-1 1h-4"/>
+                </svg>
+                <span class="btn-label">Fit All</span>
+            </button>
+
+            <button type="button" id="btn-theme" class="icon-btn" title="Toggle light / dark theme" aria-label="Toggle theme">
+                <svg class="icon theme-icon-moon" viewBox="0 0 24 24" aria-hidden="true">
+                    <path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8Z"/>
+                </svg>
+                <svg class="icon theme-icon-sun" viewBox="0 0 24 24" aria-hidden="true">
+                    <circle cx="12" cy="12" r="4.2"/>
+                    <path d="M12 2.5v2.2M12 19.3v2.2M4.9 4.9l1.6 1.6M17.5 17.5l1.6 1.6M2.5 12h2.2M19.3 12h2.2M4.9 19.1l1.6-1.6M17.5 6.5l1.6-1.6"/>
+                </svg>
+            </button>
+        </div>
+    </header>
+
+    <!-- View 1: Full Interactive Family Tree -->
+    <main id="view-tree" class="view">
+        <div id="tree-viewport" class="tree-viewport">
+            <div id="tree-world" class="tree-world">
+                <div id="gen-lanes" class="gen-lanes"></div>
+                <svg id="tree-edges" class="tree-edges" aria-hidden="true"></svg>
+                <div id="tree-nodes" class="tree-nodes"></div>
+            </div>
+        </div>
+
+        <!-- Overview Hover Portrait Preview -->
+        <div id="hover-preview" class="hover-preview is-hidden" aria-hidden="true"></div>
+
+        <!-- Bottom-Left Zoom Controls & Line Legend -->
+        <div class="tree-controls">
+            <div class="legend-pill glass-pill">
+                <span class="legend-item"><span class="legend-swatch his"></span>Father / Son side</span>
+                <span class="legend-item"><span class="legend-swatch her"></span>Mother / Daughter side</span>
+                <span class="legend-item"><span class="legend-swatch bridge"></span>Cross-branch</span>
+            </div>
+            <div class="zoom-bar glass-pill">
+                <button type="button" id="btn-zoom-out" class="zoom-btn" title="Zoom out (-)" aria-label="Zoom out">
+                    <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"/></svg>
+                </button>
+                <button type="button" id="zoom-pct" class="zoom-pct" title="Reset to Fit All (0)">100%</button>
+                <button type="button" id="btn-zoom-in" class="zoom-btn" title="Zoom in (+)" aria-label="Zoom in">
+                    <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+                </button>
+            </div>
+        </div>
+
+        <!-- Bottom-Center Selection Dock -->
+        <div id="selection-dock" class="selection-dock glass-pill is-hidden"></div>
+
+        <div class="tree-hint glass-pill">Click to highlight · Double-click to frame · Drag to pan · Scroll to zoom</div>
+    </main>
+
+    <!-- View 2: Family Link / Shortest Connection Finder -->
+    <main id="view-link" class="view link-view is-hidden">
+        <div class="link-shell">
+            <form class="link-form" onsubmit="return false;">
+                <div class="link-pickers">
+                    <div class="picker-group">
+                        <label class="picker-label" for="link-from-input">Origin</label>
+                        <div class="search-wrap">
+                            <div class="search-field">
+                                <svg class="icon search-lead-icon" viewBox="0 0 24 24" aria-hidden="true">
+                                    <circle cx="11" cy="11" r="7"/>
+                                    <path d="m20 20-3.8-3.8"/>
+                                </svg>
+                                <input
+                                    type="text"
+                                    id="link-from-input"
+                                    class="search-input"
+                                    placeholder="Search origin person…"
+                                    autocomplete="off"
+                                    spellcheck="false"
+                                >
+                                <button type="button" id="link-from-clear" class="search-clear" aria-label="Clear origin search">
+                                    <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>
+                                </button>
+                            </div>
+                            <div id="link-from-dropdown" class="search-dropdown" role="listbox"></div>
+                        </div>
+                        <div id="link-from-chip" class="picker-chip hidden"></div>
+                    </div>
+
+                    <button type="button" id="btn-swap" class="swap-btn" title="Swap origin and target" aria-label="Swap">
+                        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                            <path d="M7 4v16M7 4l-3.5 3.5M7 4l3.5 3.5M17 20V4M17 20l-3.5-3.5M17 20l3.5-3.5"/>
+                        </svg>
+                    </button>
+
+                    <div class="picker-group">
+                        <label class="picker-label" for="link-to-input">Target</label>
+                        <div class="search-wrap">
+                            <div class="search-field">
+                                <svg class="icon search-lead-icon" viewBox="0 0 24 24" aria-hidden="true">
+                                    <circle cx="11" cy="11" r="7"/>
+                                    <path d="m20 20-3.8-3.8"/>
+                                </svg>
+                                <input
+                                    type="text"
+                                    id="link-to-input"
+                                    class="search-input"
+                                    placeholder="Search target person…"
+                                    autocomplete="off"
+                                    spellcheck="false"
+                                >
+                                <button type="button" id="link-to-clear" class="search-clear" aria-label="Clear target search">
+                                    <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>
+                                </button>
+                            </div>
+                            <div id="link-to-dropdown" class="search-dropdown" role="listbox"></div>
+                        </div>
+                        <div id="link-to-chip" class="picker-chip hidden"></div>
+                    </div>
+                </div>
+
+                <div class="link-actions">
+                    <div class="link-actions-left">
+                        <button type="submit" id="btn-find" class="btn btn-accent">
+                            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                                <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/>
+                                <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/>
+                            </svg>
+                            <span>Find Connection</span>
+                        </button>
+                        <button type="button" id="btn-show-on-tree" class="btn">
+                            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                                <circle cx="5" cy="12" r="2.2"/>
+                                <circle cx="19" cy="6" r="2.2"/>
+                                <circle cx="19" cy="18" r="2.2"/>
+                                <path d="M7.2 12h4.3c1.6 0 2-6 4.3-6h1"/>
+                                <path d="M11.5 12c2.3 0 2.7 6 5.3 6"/>
+                            </svg>
+                            <span>Highlight on Tree</span>
+                        </button>
+                    </div>
+                    <div id="link-summary" class="link-summary"></div>
+                </div>
+            </form>
+
+            <section id="link-stage" class="link-stage">
+                <svg id="link-svg" class="link-svg" aria-hidden="true"></svg>
+                <div id="link-rows" class="link-rows"></div>
+            </section>
+        </div>
+    </main>
+
+    <!-- Classic scripts — 100% file:// compatible, zero server or build needed -->
+    <script src="db/data.js"></script>
+    <script src="scripts/graph.js"></script>
+    <script src="scripts/search.js"></script>
+    <script src="scripts/tree-view.js"></script>
+    <script src="scripts/link-view.js"></script>
+    <script src="scripts/app.js"></script>
+</body>
+</html>
