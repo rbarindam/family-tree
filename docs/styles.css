@@ -579,6 +579,24 @@ code {
     grid-template-columns: 0.92fr 1.28fr;
     gap: 20px;
     align-items: start;
+    min-width: 0;
+}
+
+.skills-explorer > *,
+.skill-detail-card,
+.skill-meta-row,
+.steps-grid > *,
+.step-card {
+    min-width: 0;
+}
+
+.skill-meta-row {
+    flex-wrap: wrap;
+}
+
+.skill-badge,
+.safety-badge {
+    overflow-wrap: anywhere;
 }
 
 .prompt-list {
@@ -851,6 +869,7 @@ code {
     display: grid;
     grid-template-columns: repeat(3, 1fr);
     gap: 16px;
+    min-width: 0;
 }
 
 .step-card {
@@ -878,6 +897,8 @@ code {
 
 .step-card .code-box pre {
     padding-right: 60px;
+    overflow-x: auto;
+    overscroll-behavior-x: contain;
 }
 
 .step-note {
@@ -997,6 +1018,24 @@ code {
 }
 
 @media (max-width: 620px) {
+    .container {
+        padding-left: 16px;
+        padding-right: 16px;
+    }
+
+    .steps-grid {
+        display: flex;
+        overflow-x: auto;
+        padding-bottom: 12px;
+        scroll-snap-type: x mandatory;
+        overscroll-behavior-x: contain;
+    }
+
+    .step-card {
+        flex: 0 0 min(86vw, 360px);
+        scroll-snap-align: start;
+    }
+
     .bento-grid,
     .hero-stats-row {
         grid-template-columns: 1fr;
