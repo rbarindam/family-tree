@@ -4,8 +4,9 @@
 Designed so even small/local language models can perform safe, accurate edits
 with a single command instead of hand-editing data.js.
 
-Uses Python standard library only. Works with data.js stored directly inside
-a directory (e.g. iCloud Drive/Family Tree/data.js) or under <dir>/db/data.js.
+Uses Python standard library plus macOS sips for photo resizing. Works with
+data.js stored directly inside a directory (e.g. iCloud Drive/Family Tree/data.js)
+or under <dir>/db/data.js.
 """
 
 from __future__ import annotations
@@ -17,6 +18,7 @@ import json
 import os
 import re
 import shutil
+import subprocess
 import sys
 import tempfile
 from collections import deque
@@ -25,6 +27,8 @@ from pathlib import Path
 from typing import Any
 
 MAX_BACKUPS = 30
+MAX_PHOTO_WIDTH = 480
+PHOTO_DUPLICATE_SUFFIX = re.compile(r"^(?P<base>.+?)(?: \((?P<paren>\d+)\)| (?P<spaced>\d+))$")
 HEADER_COMMENT = """/* ============================================================================
  * Family Tree — Pure Database (no runtime logic)
  *
@@ -1357,6 +1361,56 @@ def emit(args: argparse.Namespace, message: str, payload: dict[str, Any] | None 
         print(message)
 
 
+def image_width(path: Path) -> int:
+    try:
+        result = subprocess.run(
+            ["sips", "-g", "pixelWidth", str(path)],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+    except OSError as exc:
+        raise CliError(f"Could not run macOS 'sips' to inspect '{path.name}': {exc}") from exc
+    if result.returncode:
+        detail = result.stderr.strip() or result.stdout.strip()
+        raise CliError(f"Could not read image width for '{path.name}': {detail}")
+    match = re.search(r"pixelWidth:\s*(\d+)", result.stdout)
+    if not match:
+        raise CliError(f"Could not determine image width for '{path.name}'.")
+    return int(match.group(1))
+
+
+def resized_photo_temp(source: Path, max_width: int) -> Path:
+    fd, temp_name = tempfile.mkstemp(prefix=f".{source.stem}.", suffix=".jpg", dir=source.parent)
+    os.close(fd)
+    temp_path = Path(temp_name)
+    keep_temp = False
+    try:
+        try:
+            result = subprocess.run(
+                [
+                    "sips", "-s", "format", "jpeg",
+                    "--resampleWidth", str(max_width),
+                    str(source), "--out", str(temp_path),
+                ],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+        except OSError as exc:
+            raise CliError(f"Could not run macOS 'sips' to resize '{source.name}': {exc}") from exc
+        if result.returncode:
+            detail = result.stderr.strip() or result.stdout.strip()
+            raise CliError(f"Could not resize '{source.name}': {detail}")
+        if image_width(temp_path) > max_width:
+            raise CliError(f"Resized photo '{source.name}' still exceeds {max_width}px wide.")
+        keep_temp = True
+        return temp_path
+    finally:
+        if not keep_temp:
+            temp_path.unlink(missing_ok=True)
+
+
 # ---------------------------------------------------------------------------
 # Command Handlers
 # ---------------------------------------------------------------------------
@@ -2344,6 +2398,142 @@ def cmd_check_photos(args: argparse.Namespace) -> None:
     emit(args, "\n".join(lines), {"present": len(existing_files), "missing": missing, "orphaned": orphaned})
 
 
+def cmd_resize_photos(args: argparse.Namespace) -> None:
+    db_dir, _, _ = load_db(args.db)
+    img_dir = db_dir / "images"
+    photos = sorted(
+        (p for p in img_dir.iterdir() if p.is_file() and p.suffix.lower() == ".jpg"),
+        key=lambda p: p.name.lower(),
+    ) if img_dir.is_dir() else []
+    oversized = [(path, image_width(path)) for path in photos]
+    oversized = [(path, width) for path, width in oversized if width > MAX_PHOTO_WIDTH]
+    if args.dry_run:
+        if oversized:
+            details = "\n  - ".join(f"{path.name}: {width}px -> {MAX_PHOTO_WIDTH}px" for path, width in oversized)
+            message = f"[dry-run] Would resize {len(oversized)} photo(s):\n  - {details}"
+        else:
+            message = f"[dry-run] No photos exceed {MAX_PHOTO_WIDTH}px wide."
+        emit(args, message, {"resized": [], "wouldResize": [path.name for path, _ in oversized]})
+        return
+
+    pending: list[tuple[Path, Path]] = []
+    try:
+        for path, _ in oversized:
+            resized = resized_photo_temp(path, MAX_PHOTO_WIDTH)
+            pending.append((path, resized))
+            try:
+                shutil.copystat(path, resized)
+            except OSError as exc:
+                raise CliError(f"Could not preserve file metadata for '{path.name}': {exc}") from exc
+        for original, resized in pending:
+            try:
+                os.replace(resized, original)
+            except OSError as exc:
+                raise CliError(f"Could not replace photo '{original.name}': {exc}") from exc
+    finally:
+        for _, resized in pending:
+            resized.unlink(missing_ok=True)
+    names = [path.name for path, _ in oversized]
+    message = (
+        f"Resized {len(names)} photo(s) to at most {MAX_PHOTO_WIDTH}px wide: {', '.join(names)}."
+        if names else f"No photos exceed {MAX_PHOTO_WIDTH}px wide."
+    )
+    emit(args, message, {"resized": names})
+
+
+def cmd_cleanup_photo_duplicates(args: argparse.Namespace) -> None:
+    db_dir, _, _ = load_db(args.db)
+    img_dir = db_dir / "images"
+    photos = sorted(
+        (p for p in img_dir.iterdir() if p.is_file() and p.suffix.lower() == ".jpg"),
+        key=lambda p: p.name.lower(),
+    ) if img_dir.is_dir() else []
+    by_stem = {path.stem.lower(): path for path in photos}
+    duplicate_groups: dict[str, list[Path]] = {}
+    for path in photos:
+        match = PHOTO_DUPLICATE_SUFFIX.fullmatch(path.stem)
+        if not match:
+            continue
+        base_stem = match.group("base").lower()
+        if base_stem in by_stem:
+            duplicate_groups.setdefault(base_stem, []).append(path)
+
+    removals: set[Path] = set()
+    promotions: list[tuple[Path, Path]] = []
+    replaced_full_size: set[Path] = set()
+    notes: list[str] = []
+    for base_stem, duplicates in sorted(duplicate_groups.items()):
+        base = by_stem[base_stem]
+        base_width = image_width(base)
+        duplicate_widths = [(path, image_width(path)) for path in duplicates]
+        if base_width <= MAX_PHOTO_WIDTH:
+            for path, width in duplicate_widths:
+                if width > MAX_PHOTO_WIDTH:
+                    removals.add(path)
+                    notes.append(f"{path.name} ({width}px) -> remove; keep {base.name} ({base_width}px)")
+            continue
+
+        resized_copies = [
+            (path, width) for path, width in duplicate_widths if width <= MAX_PHOTO_WIDTH
+        ]
+        if not resized_copies:
+            continue
+
+        keeper, keeper_width = max(resized_copies, key=lambda item: (item[1], item[0].name.lower()))
+        promotions.append((keeper, base))
+        replaced_full_size.add(base)
+        notes.append(f"{keeper.name} ({keeper_width}px) -> keep as {base.name}")
+        notes.append(f"{base.name} ({base_width}px) -> replace with resized copy")
+        for path, width in duplicate_widths:
+            if path != keeper and width > MAX_PHOTO_WIDTH:
+                removals.add(path)
+                notes.append(f"{path.name} ({width}px) -> remove")
+
+    if args.dry_run:
+        message = (
+            "[dry-run] Photo duplicate cleanup:\n  - " + "\n  - ".join(notes)
+            if notes else "[dry-run] No numbered duplicate JPGs have both a resized copy and a full-size copy."
+        )
+        emit(
+            args,
+            message,
+            {
+                "wouldRemove": sorted(path.name for path in removals),
+                "wouldReplace": sorted(path.name for path in replaced_full_size),
+                "wouldPromote": [{"from": source.name, "to": target.name} for source, target in promotions],
+            },
+        )
+        return
+
+    for source, target in promotions:
+        try:
+            os.replace(source, target)
+        except OSError as exc:
+            raise CliError(f"Could not keep resized photo as '{target.name}': {exc}") from exc
+    for path in sorted(removals, key=lambda item: item.name.lower()):
+        if path.exists():
+            try:
+                path.unlink()
+            except OSError as exc:
+                raise CliError(f"Could not remove full-size duplicate '{path.name}': {exc}") from exc
+
+    removed_names = sorted(path.name for path in removals)
+    replaced_names = sorted(path.name for path in replaced_full_size)
+    message = (
+        "Cleaned up full-size photo duplicates:\n  - " + "\n  - ".join(notes)
+        if notes else "[no changes] No numbered duplicate JPGs have both a resized copy and a full-size copy."
+    )
+    emit(
+        args,
+        message,
+        {
+            "removed": removed_names,
+            "replaced": replaced_names,
+            "promoted": [{"from": source.name, "to": target.name} for source, target in promotions],
+        },
+    )
+
+
 def cmd_add_photo(args: argparse.Namespace) -> None:
     db_dir, _, db = load_db(args.db)
     ref = resolve_person(db, args.person)
@@ -2351,15 +2541,36 @@ def cmd_add_photo(args: argparse.Namespace) -> None:
     if not src.is_file():
         raise CliError(f"Source image file '{src}' not found.")
     img_dir = db_dir / "images"
-    img_dir.mkdir(parents=True, exist_ok=True)
     dest = img_dir / f"{ref.person['id']}.jpg"
     if dest.exists() and not args.overwrite:
         raise CliError(f"Photo '{dest.name}' already exists. Pass --overwrite to replace it.")
+    width = image_width(src)
+    needs_resize = width > MAX_PHOTO_WIDTH
     if args.dry_run:
-        emit(args, f"[dry-run] Would copy '{src.name}' -> images/{dest.name}")
+        action = f"resize to {MAX_PHOTO_WIDTH}px wide and save" if needs_resize else "copy"
+        emit(args, f"[dry-run] Would {action} '{src.name}' -> images/{dest.name}")
         return
-    shutil.copy2(src, dest)
-    emit(args, f"Saved photo for '{ref.person.get('name')}' at images/{dest.name}.")
+    img_dir.mkdir(parents=True, exist_ok=True)
+    if needs_resize:
+        resized = resized_photo_temp(src, MAX_PHOTO_WIDTH)
+        try:
+            try:
+                shutil.copystat(src, resized)
+            except OSError as exc:
+                raise CliError(f"Could not preserve file metadata for '{src.name}': {exc}") from exc
+            try:
+                os.replace(resized, dest)
+            except OSError as exc:
+                raise CliError(f"Could not save resized photo '{dest.name}': {exc}") from exc
+        finally:
+            resized.unlink(missing_ok=True)
+        note = f" (resized from {width}px to {MAX_PHOTO_WIDTH}px wide)"
+    elif src.resolve() != dest.resolve():
+        shutil.copy2(src, dest)
+        note = ""
+    else:
+        note = ""
+    emit(args, f"Saved photo for '{ref.person.get('name')}' at images/{dest.name}{note}.")
 
 
 def cmd_rename_id(args: argparse.Namespace) -> None:
@@ -2616,7 +2827,16 @@ def build_parser() -> argparse.ArgumentParser:
     sp = sub.add_parser("check-photos", help="Report missing and orphaned JPG files in images/.")
     sp.set_defaults(func=cmd_check_photos)
 
-    sp = sub.add_parser("add-photo", help="Copy a JPG image into images/<id>.jpg.")
+    sp = sub.add_parser("resize-photos", help="Resize JPG photos wider than 480px in images/.")
+    sp.set_defaults(func=cmd_resize_photos)
+
+    sp = sub.add_parser(
+        "cleanup-photo-duplicates",
+        help="Remove numbered full-size JPG duplicates when a <=480px copy exists.",
+    )
+    sp.set_defaults(func=cmd_cleanup_photo_duplicates)
+
+    sp = sub.add_parser("add-photo", help="Add a JPG image, resizing it if wider than 480px.")
     sp.add_argument("--person", required=True)
     sp.add_argument("--file", required=True)
     sp.add_argument("--overwrite", action="store_true")

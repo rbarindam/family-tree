@@ -17,6 +17,8 @@ Every write automatically validates the database, creates a backup in `<db>/back
 | *"T's kids are in sequence R B H K"*, *"B is elder than H"*, *"swap B and K"* | [family-tree-order-children](.agents/skills/family-tree-order-children/SKILL.md) |
 | *"find X"*, *"how are A and B related?"*, *"show siblings"*, *"validate"*, *"fix broken links"* | [family-tree-validate-and-query](.agents/skills/family-tree-validate-and-query/SKILL.md) |
 | *"check missing photos"*, *"add photo for X"*, *"rename ID"* | [family-tree-manage-photos](.agents/skills/family-tree-manage-photos/SKILL.md) |
+| *"resize photos"*, *"reduce oversized portraits"* | [family-tree-resize-photos](.agents/skills/family-tree-resize-photos/SKILL.md) |
+| *"clean up original-size duplicate photos"* | [family-tree-cleanup-photo-duplicates](.agents/skills/family-tree-cleanup-photo-duplicates/SKILL.md) |
 | *"start server"*, *"open demo data"*, *"refresh docs screenshots"* | [family-tree-server-and-demo](.agents/skills/family-tree-server-and-demo/SKILL.md) |
 | Database rules, `--db`, `--dry-run`, `--json`, backups & restore | [family-tree-core](.agents/skills/family-tree-core/SKILL.md) |
 

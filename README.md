@@ -75,7 +75,9 @@ Every mutating command:
 | *"T's kids are in sequence R B H K"* | [`family-tree-order-children`](.agents/skills/family-tree-order-children/SKILL.md) | `set-kids-order --parent T --order "R,B,H,K"` |
 | *"B is elder than H"* / swap siblings | [`family-tree-order-children`](.agents/skills/family-tree-order-children/SKILL.md) | `place-kid --elder B --younger H` / `swap-kids --a B --b K` |
 | *"How are A and B related?"* / validate | [`family-tree-validate-and-query`](.agents/skills/family-tree-validate-and-query/SKILL.md) | `path A B` / `validate` / `repair` |
-| *"Check missing photos"* / rename ID | [`family-tree-manage-photos`](.agents/skills/family-tree-manage-photos/SKILL.md) | `check-photos` / `add-photo` / `rename-id` |
+| *"Check missing photos"* / add photo / rename ID | [`family-tree-manage-photos`](.agents/skills/family-tree-manage-photos/SKILL.md) | `check-photos` / `add-photo` / `rename-id` |
+| *"Resize oversized photos"* | [`family-tree-resize-photos`](.agents/skills/family-tree-resize-photos/SKILL.md) | `resize-photos` |
+| *"Clean up full-size photo duplicates"* | [`family-tree-cleanup-photo-duplicates`](.agents/skills/family-tree-cleanup-photo-duplicates/SKILL.md) | `cleanup-photo-duplicates` |
 | *"Start server"* / preview demo data | [`family-tree-server-and-demo`](.agents/skills/family-tree-server-and-demo/SKILL.md) | `server.py --db docs/demo/db --open` |
 
 Run commands with `.venv/bin/python .agents/skills/family-tree-core/scripts/family_tree_cli.py ...` (or `python3`). Prefix any command with `--dry-run` to preview without saving, `--json` for structured output, or `--db <path>` to target another dataset. Run `restore` to undo the latest edit.

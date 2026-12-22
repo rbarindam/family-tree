@@ -30,6 +30,8 @@ If `.venv/bin/python` does not exist, replace it with `python3`.
 - **Atomic writes**: Saves via temp file + `os.replace` so `data.js` is never half-written.
 - **Validation gate**: Refuses to save duplicate IDs, dangling links, malformed records, or cycles.
 - **Disambiguation**: If a name matches multiple people, exit code is `2` and all candidates print with `id=...`. Always re-run using the exact `id`.
+- **Photo sizing**: Imported and bulk-resized JPG photos are capped at 480 pixels wide using macOS `sips`; bulk resize supports `--dry-run`.
+- **Photo duplicate cleanup**: `cleanup-photo-duplicates` previews with `--dry-run` and removes only verified numbered full-size JPG duplicates when a matching copy at most 480 pixels wide exists. Deletions are permanent.
 
 ## Backups & Undo
 

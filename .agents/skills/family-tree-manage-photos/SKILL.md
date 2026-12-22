@@ -19,7 +19,13 @@ Portraits live in `<db_dir>/images/<person_id>.jpg`. People without a photo auto
 ```bash
 .venv/bin/python .agents/skills/family-tree-core/scripts/family_tree_cli.py add-photo --person "Clara" --file "/path/to/photo.jpg"
 ```
-Add `--overwrite` to replace an existing photo.
+Photos wider than 480 pixels are automatically resized to 480 pixels wide,
+preserving their aspect ratio. Add `--overwrite` to replace an existing photo.
+
+To resize existing oversized photos in bulk, use the
+[`family-tree-resize-photos`](../family-tree-resize-photos/SKILL.md) skill.
+To remove full-size duplicate copies only when a matching resized copy exists,
+use [`family-tree-cleanup-photo-duplicates`](../family-tree-cleanup-photo-duplicates/SKILL.md).
 
 ## Rename a Person ID (updates references + photo filename together)
 ```bash
