@@ -124,17 +124,6 @@ window.FamilyGraph = (function() {
         return parts.map(p => (p[0] || '').toUpperCase()).join('');
     }
 
-    function isPlaceholderName(name) {
-        const cleaned = String(name || '').replace(/^Lt\.\s+/i, '').trim().toLowerCase();
-        return !cleaned || cleaned === 'unknown' || cleaned === 'unnamed' || cleaned === '?' || cleaned === 'tbd' || cleaned === 'n/a' || /^(unknown|unnamed)\s+(parent|father|mother|ancestor|person|spouse)/.test(cleaned);
-    }
-
-    function extractSurname(name) {
-        if (isPlaceholderName(name)) return '';
-        const parts = String(name || '').replace(/^Lt\.\s+/i, '').trim().split(/\s+/).filter(Boolean);
-        return parts.length >= 2 ? parts[parts.length - 1] : '';
-    }
-
     function applyAvatar(el, person) {
         if (!el || !person) return;
         el.style.backgroundColor = person.color || '#555';
@@ -563,68 +552,7 @@ window.FamilyGraph = (function() {
 
         function resolveBranchLabel(rootId) {
             const explicit = branchLabels.get(rootId);
-            if (explicit && !/^(unknown|unnamed)\s+branch$/i.test(explicit.trim())) {
-                return explicit;
-            }
-            const rootUnit = byUnitId.get(rootId);
-            if (!rootUnit) return 'Unnamed Branch';
-
-            const directSurname = extractSurname(rootUnit.name) || (rootUnit.spouse ? extractSurname(rootUnit.spouse.name) : '');
-            if (directSurname) return `${directSurname} Branch`;
-
-            if (!isPlaceholderName(rootUnit.name)) return `${rootUnit.name.trim().split(/\s+/).slice(-1)[0]} Branch`;
-            if (rootUnit.spouse && !isPlaceholderName(rootUnit.spouse.name)) return `${rootUnit.spouse.name.trim().split(/\s+/).slice(-1)[0]} Branch`;
-
-            // Virtual/unnamed ancestor: infer surname from descendants by BFS
-            // (prefer sons/patrilineal line, then direct children, before spouses).
-            const getOrderedChildUnits = (uId) => {
-                const ordered = [];
-                const unitObj = byUnitId.get(uId);
-                if (unitObj && Array.isArray(unitObj.kids)) {
-                    unitObj.kids.forEach(kId => {
-                        const kUnit = getUnitId(kId);
-                        if (kUnit && !ordered.includes(kUnit)) ordered.push(kUnit);
-                    });
-                }
-                (childUnits.get(uId) || []).forEach(kUnit => {
-                    if (!ordered.includes(kUnit)) ordered.push(kUnit);
-                });
-                return ordered;
-            };
-
-            const findSurnameBFS = (maleOnly, includeSpouses) => {
-                const visited = new Set([rootId]);
-                const queue = [rootId];
-                while (queue.length) {
-                    const uId = queue.shift();
-                    for (const kUnitId of getOrderedChildUnits(uId)) {
-                        if (visited.has(kUnitId)) continue;
-                        const kUnit = byUnitId.get(kUnitId);
-                        if (!kUnit) continue;
-                        const refs = (parentEdgeRefs.get(kUnitId) || []).filter(r => r.fromUnit === uId);
-                        const childPerson = refs.length ? byPersonId.get(refs[0].childPersonId) : kUnit;
-                        if (maleOnly && childPerson && childPerson.gender !== 'Male') continue;
-                        const childSurname = childPerson ? extractSurname(childPerson.name) : '';
-                        if (childSurname) return childSurname;
-                        if (includeSpouses && kUnit && childPerson && kUnit.id !== childPerson.id) {
-                            const spouseSurname = extractSurname(kUnit.name);
-                            if (spouseSurname) return spouseSurname;
-                        }
-                        visited.add(kUnitId);
-                        queue.push(kUnitId);
-                    }
-                }
-                return '';
-            };
-
-            const maleSurname = findSurnameBFS(true, false);
-            if (maleSurname) return `${maleSurname} Branch`;
-            const bloodlineSurname = findSurnameBFS(false, false);
-            if (bloodlineSurname) return `${bloodlineSurname} Branch`;
-            const anySurname = findSurnameBFS(false, true);
-            if (anySurname) return `${anySurname} Branch`;
-
-            return 'Unnamed Branch';
+            return explicit === undefined || explicit === null ? 'Unnamed Branch' : explicit;
         }
 
         let worldCursorY = PAD_TOP;

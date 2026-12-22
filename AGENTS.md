@@ -6,7 +6,7 @@ Never hand-edit `db/data.js`. Always run the Python CLI using `.venv/bin/python`
 .venv/bin/python .agents/skills/family-tree-core/scripts/family_tree_cli.py <command> [args]
 ```
 
-Every write automatically validates the database, creates a backup in `<db>/.backups/`, writes atomically, and updates branch labels when virtual unnamed parents gain a surname.
+Every write automatically validates the database, creates a backup in `<db>/backups/`, and writes atomically. Branch labels are read from `FAMILY_DB.branches`; the CLI only infers or updates them while adding branch/parent data.
 
 ## Pick the Right Skill
 

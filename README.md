@@ -13,7 +13,7 @@ A zero-dependency, local-first interactive family tree explorer with dual-side l
 - **Shortest-path Find Link**: Switch to **Find Link** to trace the shortest BFS relationship chain between any two relatives in a snake zigzag layout with glowing color-coded SVG arrows, **Swap**, click-to-focus cards, and **Highlight on Tree**.
 - **Local `localhost` mini server**: Double-click `Start-Family-Tree.command` on macOS (or run `python3 server.py --open`) to serve your tree on `http://localhost:8765/` and open it automatically in your default browser once ready.
 - **Private data stays outside Git**: Store your real `data.js` and `images/` in iCloud Drive or any private folder; the public repository contains only code, AI skills, docs, and fictional demo data.
-- **Smart virtual-parent branch naming**: Adding a sibling or aunt/uncle without known parents automatically inserts a virtual unnamed parent couple and infers `<Surname> Branch` from the person, their siblings, or their sons/descendants — instead of showing `"Unknown Branch"`.
+- **Editable branch naming**: Branch labels are read from `FAMILY_DB.branches`; new entries are inferred when a branch is added, and remain unchanged when people are renamed.
 - **Deterministic AI skills (even for small local models)**: Seven focused skills under [`.agents/skills/`](.agents/skills/) wrap a backup-safe, validated Python CLI so natural-language edits become single atomic commands.
 - **Dark & light themes**: Instant system theme matching (zero theme flash) with a manual toggle persisted in `localStorage`.
 - **Legacy bookmarks**: `tree/index.html` and `link/index.html` redirect cleanly (`?focus=...`, `?from=...&to=...`).
@@ -56,11 +56,11 @@ Place your `data.js` and optional `images/<id>.jpg` portraits in a private folde
 Never hand-edit `data.js`. Use the stdlib Python CLI directly or via any coding assistant reading [`AGENTS.md`](AGENTS.md) and [`.agents/skills/`](.agents/skills/).
 
 Every mutating command:
-- creates a timestamped backup in `<db>/.backups/` (keeps the latest 30),
+- creates a timestamped backup in `<db>/backups/` (keeps the latest 30),
 - validates IDs, links, gender, and cycle freedom before writing,
 - writes atomically via temp file + `os.replace`,
 - disambiguates duplicate names cleanly (exit code `2`),
-- auto-syncs virtual-parent branch labels when surnames are added or updated.
+- infers a branch label when a new branch is added; existing labels in `FAMILY_DB.branches` stay authoritative.
 
 | Example Prompt | Skill | Command |
 | --- | --- | --- |
@@ -71,7 +71,7 @@ Every mutating command:
 | *"B has an aunt called Q"* (creates virtual grandparents) | [`family-tree-add-relative`](.agents/skills/family-tree-add-relative/SKILL.md) | `add-aunt-uncle --person B --name Q --gender female` |
 | *"T died in 2021"* | [`family-tree-update-person`](.agents/skills/family-tree-update-person/SKILL.md) | `mark-deceased T --year 2021` |
 | *"G died yesterday"* | [`family-tree-update-person`](.agents/skills/family-tree-update-person/SKILL.md) | `mark-deceased G --relative yesterday` |
-| *"T's surname is Carter"* (updates branch label) | [`family-tree-update-person`](.agents/skills/family-tree-update-person/SKILL.md) | `update T --surname Carter` |
+| *"T's surname is Carter"* | [`family-tree-update-person`](.agents/skills/family-tree-update-person/SKILL.md) | `update T --surname Carter` |
 | *"T's kids are in sequence R B H K"* | [`family-tree-order-children`](.agents/skills/family-tree-order-children/SKILL.md) | `set-kids-order --parent T --order "R,B,H,K"` |
 | *"B is elder than H"* / swap siblings | [`family-tree-order-children`](.agents/skills/family-tree-order-children/SKILL.md) | `place-kid --elder B --younger H` / `swap-kids --a B --b K` |
 | *"How are A and B related?"* / validate | [`family-tree-validate-and-query`](.agents/skills/family-tree-validate-and-query/SKILL.md) | `path A B` / `validate` / `repair` |

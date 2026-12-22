@@ -39,13 +39,13 @@
             prompt: '"T has a sibling sister called Q"',
             skill: 'family-tree-add-relative',
             cmd: `${CLI} add-sibling --person "T" --name "Q" --gender female`,
-            desc: 'If T has no parents recorded yet, creates a virtual unnamed parent couple above T and Q, and automatically names the branch using T\'s, Q\'s, or T\'s sons\' surname instead of "Unknown Branch".'
+            desc: 'If T has no parents recorded yet, creates a virtual unnamed parent couple above T and Q; the new branch entry receives its initial label, which remains authoritative thereafter.'
         },
         {
             prompt: '"B has an aunt called Q"',
             skill: 'family-tree-add-relative',
             cmd: `${CLI} add-aunt-uncle --person "B" --name "Q" --gender female`,
-            desc: 'Finds the bloodline parent (or creates virtual unnamed parents and grandparents when missing), adds Q as that parent\'s sister, and syncs the inferred branch surname.'
+            desc: 'Finds the bloodline parent (or creates virtual unnamed parents and grandparents when missing), adds Q as that parent\'s sister, and creates a label for any new branch entry.'
         },
         {
             prompt: '"T\'s kids are in sequence R B H K"',
