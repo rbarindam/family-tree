@@ -137,28 +137,6 @@ window.FamilyTreeView = (function() {
             const sx = from.x + from.w;
             const sy = from.y + from.h / 2;
 
-            // Multi-column leaf shelf: crisp rounded orthogonal bus above the card row (zero card crossings!)
-            if (edge.shelfRoute) {
-                const { channelY, entryX, targetX, targetY } = edge.shelfRoute;
-                const r = 6;
-                const dirY = channelY >= sy ? 1 : -1;
-                const x1 = Math.max(sx + 8, entryX);
-                const dyAbs = Math.abs(channelY - sy);
-                const d = dyAbs < 3
-                    ? `M ${sx} ${sy} L ${targetX - r} ${sy} Q ${targetX} ${sy} ${targetX} ${targetY}`
-                    : [
-                        `M ${sx} ${sy}`,
-                        `L ${x1 - r} ${sy}`,
-                        `Q ${x1} ${sy} ${x1} ${sy + dirY * Math.min(r, dyAbs / 2)}`,
-                        `L ${x1} ${channelY - dirY * Math.min(r, dyAbs / 2)}`,
-                        `Q ${x1} ${channelY} ${x1 + r} ${channelY}`,
-                        `L ${targetX - r} ${channelY}`,
-                        `Q ${targetX} ${channelY} ${targetX} ${Math.min(targetY, channelY + r)}`,
-                        `L ${targetX} ${targetY}`
-                    ].join(' ');
-                return { d, sx, sy, ex: targetX, ey: targetY };
-            }
-
             // Standard smooth cubic Bézier left-to-right edge
             const portFrac = edge.portCount > 1
                 ? (edge.portIndex === 0 ? 0.30 : 0.70)

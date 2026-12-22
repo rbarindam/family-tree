@@ -23,9 +23,6 @@ window.FamilyGraph = (function() {
     const CARD_H = 48;
     const COL_GAP = 50;
     const ROW_GAP = 7;
-    const SHELF_GAP_X = 12;
-    const SHELF_GAP_Y = 12;
-    const SHELF_CHANNEL_PAD = 10;
     const BRANCH_GAP = 20;
     const PAD_LEFT = 36;
     const PAD_RIGHT = 56;
@@ -381,8 +378,7 @@ window.FamilyGraph = (function() {
                     calling: ref.calling,
                     isBridge,
                     portIndex: 0,
-                    portCount: 1,
-                    shelfRoute: null
+                    portCount: 1
                 });
             });
         });
@@ -394,7 +390,7 @@ window.FamilyGraph = (function() {
             incomingByUnit.get(edge.toUnit).push(edge);
         });
 
-        // Compute horizontal layout with leaf shelves!
+        // Keep every sibling in the same generation column; birth order is vertical.
         const colCount = maxGen + 1;
         const colMaxW = new Array(colCount).fill(CARD_SINGLE_W);
         peopleList.forEach(unit => {
@@ -410,16 +406,7 @@ window.FamilyGraph = (function() {
             cursorX += colMaxW[g] + COL_GAP;
         }
 
-        function shelfColsFor(parentId, leafCount) {
-            if (leafCount <= 1) return 1;
-            const g = genMap.get(parentId);
-            if (g <= 2) return 1;
-            if (g === 3) return Math.min(leafCount, 4);
-            if (g === 4) return Math.min(leafCount, 3);
-            return Math.min(leafCount, 2);
-        }
-
-        // Partition children strictly in birth order into internal nodes and consecutive leaf shelves.
+        // Partition children strictly in birth order into internal nodes and consecutive leaf runs.
         // Treat nodes with any real children (including cross-branch marriage bridges) as internal
         // so they stay aligned in their exact generation column.
         function buildChildRuns(unitId) {
@@ -433,7 +420,7 @@ window.FamilyGraph = (function() {
                     runs.push({ type: 'internal', id: k });
                 } else {
                     if (!leafRun) {
-                        leafRun = { type: 'shelf', kids: [] };
+                        leafRun = { type: 'leaves', kids: [] };
                         runs.push(leafRun);
                     }
                     leafRun.kids.push(k);
@@ -452,21 +439,14 @@ window.FamilyGraph = (function() {
                 if (run.type === 'internal') {
                     total += measureSubtree(run.id);
                 } else {
-                    const cols = shelfColsFor(unitId, run.kids.length);
-                    const rows = Math.ceil(run.kids.length / cols);
-                    const isMultiCol = cols > 1;
-                    const rowPitch = CARD_H + (isMultiCol ? SHELF_GAP_Y : ROW_GAP);
-                    total += (isMultiCol ? SHELF_CHANNEL_PAD : 0) + rows * rowPitch - (isMultiCol ? SHELF_GAP_Y : ROW_GAP);
+                    total += run.kids.length * CARD_H + (run.kids.length - 1) * ROW_GAP;
                 }
             });
 
             return Math.max(CARD_H, total);
         }
 
-        const positions = new Map(); // unitId -> { x, y, w, h, gen, isShelfLeaf }
-        const shelfGroups = []; // metadata for clean channel routing
-        const edgeByKey = new Map();
-        edges.forEach(e => edgeByKey.set(`${e.fromUnit}->${e.toUnit}`, e));
+        const positions = new Map(); // unitId -> { x, y, w, h, gen }
 
         function placeSubtree(unitId, topY) {
             const unit = byUnitId.get(unitId);
@@ -493,51 +473,14 @@ window.FamilyGraph = (function() {
                     curY += kh;
                 } else {
                     const leafKids = run.kids;
-                    const cols = shelfColsFor(unitId, leafKids.length);
-                    const isMultiCol = cols > 1;
-                    const startX = colX[g + 1];
-
-                    // Compute per-shelf-column width so couples on a shelf never collide
-                    const shelfColW = new Array(cols).fill(CARD_SINGLE_W);
                     leafKids.forEach((k, i) => {
-                        const c = i % cols;
                         const kw = byUnitId.get(k).spouse ? CARD_COUPLE_W : CARD_SINGLE_W;
-                        if (kw > shelfColW[c]) shelfColW[c] = kw;
-                    });
-                    const shelfColX = [];
-                    let sx = startX;
-                    for (let c = 0; c < cols; c++) {
-                        shelfColX[c] = sx;
-                        sx += shelfColW[c] + SHELF_GAP_X;
-                    }
-
-                    const shelfStartY = curY + (isMultiCol ? SHELF_CHANNEL_PAD : 0);
-                    const rowPitch = CARD_H + (isMultiCol ? SHELF_GAP_Y : ROW_GAP);
-
-                    leafKids.forEach((k, i) => {
-                        const r = Math.floor(i / cols);
-                        const c = i % cols;
-                        const kw = byUnitId.get(k).spouse ? CARD_COUPLE_W : CARD_SINGLE_W;
-                        const ky = shelfStartY + r * rowPitch;
-                        positions.set(k, { x: shelfColX[c], y: ky, w: kw, h: CARD_H, gen: g + 1 });
+                        const ky = curY + i * (CARD_H + ROW_GAP);
+                        positions.set(k, { x: colX[g + 1], y: ky, w: kw, h: CARD_H, gen: g + 1 });
                         anchorYs.push(ky + CARD_H / 2);
-
-                        if (isMultiCol && c > 0) {
-                            const edge = edgeByKey.get(`${unitId}->${k}`);
-                            if (edge) {
-                                edge.shelfRoute = {
-                                    channelY: ky - SHELF_GAP_Y * 0.55,
-                                    entryX: startX - COL_GAP * 0.38,
-                                    targetX: shelfColX[c] + Math.min(28, kw * 0.25),
-                                    targetY: ky
-                                };
-                            }
-                        }
                     });
 
-                    const rows = Math.ceil(leafKids.length / cols);
-                    curY = shelfStartY + rows * rowPitch - (isMultiCol ? SHELF_GAP_Y : ROW_GAP);
-                    shelfGroups.push({ parentId: unitId, leafKids, cols });
+                    curY += leafKids.length * CARD_H + (leafKids.length - 1) * ROW_GAP;
                 }
             });
 
@@ -581,7 +524,7 @@ window.FamilyGraph = (function() {
             });
         });
 
-        // Compute tight world bounds (including shelves extending past colMaxW[maxGen])
+        // Compute tight world bounds
         let maxX = 0;
         let maxY = 0;
         positions.forEach(pos => {
