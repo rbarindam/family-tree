@@ -9,37 +9,37 @@
             prompt: '"x has a son named q"',
             skill: 'family-tree-add-relative',
             cmd: `${CLI} add-child --parent "X" --name "Q" --gender male`,
-            desc: 'Creates Q with a globally unique ID, links Q.parent to X\'s couple unit, appends Q to X.kids, validates the graph, saves a backup, and writes atomically.'
+            desc: 'Creates Q with a globally unique ID, adds Q to the parent marriage\'s children array (auto-creating an anonymous spouse if unmarried), validates v2 invariants, saves a backup, and writes atomically.'
         },
         {
             prompt: '"y has q, p, s and p is a boy"',
             skill: 'family-tree-add-relative',
             cmd: `${CLI} add-children --parent "Y" --names "Q,P,S" --boys "P"`,
-            desc: 'Marks P as Male and automatically infers the unmentioned siblings Q and S as Female — adding all three in order in a single call.'
+            desc: 'Marks P as M and automatically infers the unmentioned siblings Q and S as F — adding all three in order in a single call.'
         },
         {
             prompt: '"K\'s mother-in-law name is R"',
             skill: 'family-tree-add-relative',
             cmd: `${CLI} add-inlaw --person "K" --relation mother-in-law --name "R"`,
-            desc: 'Resolves K\'s spouse, then replaces an existing "Unknown" mother placeholder in place, attaches R to the spouse\'s father, or creates a parent unit if none exists.'
+            desc: 'Resolves K\'s spouse, then fills an anonymous mother placeholder in place or creates a parent marriage if none exists.'
         },
         {
             prompt: '"T died in 2021"',
             skill: 'family-tree-update-person',
             cmd: `${CLI} mark-deceased "T" --year 2021`,
-            desc: 'Sets late: true and records life: "Expired.2021" while preserving any existing non-expiry life note such as "Retired".'
+            desc: 'Sets deceased: true and records deathYear: "2021" while preserving any existing note such as "Retired".'
         },
         {
             prompt: '"G died yesterday"',
             skill: 'family-tree-update-person',
             cmd: `${CLI} mark-deceased "G" --relative yesterday`,
-            desc: 'Computes yesterday\'s exact ISO date in Python — zero calendar hallucination from small language models — and writes life: "Expired.YYYY-MM-DD".'
+            desc: 'Computes yesterday\'s exact ISO date in Python — zero calendar hallucination from small language models — and writes deceased: true, deathYear: "YYYY-MM-DD".'
         },
         {
             prompt: '"T has a sibling sister called Q"',
             skill: 'family-tree-add-relative',
             cmd: `${CLI} add-sibling --person "T" --name "Q" --gender female`,
-            desc: 'If T has no parents recorded yet, creates a virtual unnamed parent couple above T and Q; the new branch entry receives its initial label, which remains authoritative thereafter.'
+            desc: 'If T has no parents recorded yet, creates anonymous parent records (name: "") above T and Q while preserving branch placement (or creating "Unknown Branch").'
         },
         {
             prompt: '"B has an aunt called Q"',

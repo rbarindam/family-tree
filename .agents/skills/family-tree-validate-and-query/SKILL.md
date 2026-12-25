@@ -1,13 +1,14 @@
 ---
 name: family-tree-validate-and-query
 description: >-
-  Query, inspect, validate, and repair the Family Tree database. Use for
-  searching people, showing family details, listing siblings/children/branches,
-  finding shortest relationship paths between two relatives, auditing stats,
-  validating integrity, renaming branches, or repairing broken links.
+  Query, inspect, validate, and repair the Family Tree (v2 schema) database.
+  Use for searching people, showing family details, listing
+  siblings/children/branches, finding shortest relationship paths between two
+  relatives, auditing stats, validating integrity, renaming branches, pinning
+  branch generations, or repairing broken links.
 ---
 
-# Validate & Query Family Tree
+# Validate & Query Family Tree (v2 CLI)
 
 Always run via `.venv/bin/python .agents/skills/family-tree-core/scripts/family_tree_cli.py`.
 
@@ -18,7 +19,7 @@ Always run via `.venv/bin/python .agents/skills/family-tree-core/scripts/family_
 .venv/bin/python .agents/skills/family-tree-core/scripts/family_tree_cli.py find "Clara"
 ```
 
-### Show full person card (parents, spouse, siblings, children)
+### Show full person card (parents, marriages, siblings, children, status badges)
 ```bash
 .venv/bin/python .agents/skills/family-tree-core/scripts/family_tree_cli.py show "Clara"
 ```
@@ -34,19 +35,21 @@ Always run via `.venv/bin/python .agents/skills/family-tree-core/scripts/family_
 .venv/bin/python .agents/skills/family-tree-core/scripts/family_tree_cli.py path "A" "B"
 ```
 
-### List branches & rename a branch
+### List, rename, or pin generation for branches
 ```bash
 .venv/bin/python .agents/skills/family-tree-core/scripts/family_tree_cli.py branches
-.venv/bin/python .agents/skills/family-tree-core/scripts/family_tree_cli.py rename-branch --branch "unknown_abc" --label "Carter Branch"
+.venv/bin/python .agents/skills/family-tree-core/scripts/family_tree_cli.py rename-branch --branch "b_unknown_okafor" --label "Okafor Branch"
+.venv/bin/python .agents/skills/family-tree-core/scripts/family_tree_cli.py set-branch-gen --branch "b_arthurcarter" --pinned-gen 1
 ```
+Pass `--pinned-gen auto` to unpin a branch back to automatic generation alignment.
 
-### Summary stats & integrity check
+### Summary stats & v2 integrity check
 ```bash
 .venv/bin/python .agents/skills/family-tree-core/scripts/family_tree_cli.py stats
 .venv/bin/python .agents/skills/family-tree-core/scripts/family_tree_cli.py validate
 ```
 
-### Auto-repair asymmetric/dangling links & add missing branch entries
+### Auto-repair marriage order maps, dangling links, status badges & missing branches
 ```bash
 .venv/bin/python .agents/skills/family-tree-core/scripts/family_tree_cli.py --dry-run repair
 .venv/bin/python .agents/skills/family-tree-core/scripts/family_tree_cli.py repair

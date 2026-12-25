@@ -1,54 +1,64 @@
 #!/usr/bin/env python3
-"""Deterministic, backup-safe CLI for querying and modifying Family Tree data.
+"""Deterministic CLI helper for Family Tree v2 individual-graph data.js.
 
-Designed so even small/local language models can perform safe, accurate edits
-with a single command instead of hand-editing data.js.
+Reuses schema parsing, validation, formatting, atomic writes, and JPEG resizing
+directly from the repository's server.py so there is zero schema drift.
 
-Uses Python standard library plus macOS sips for photo resizing. Works with
-data.js stored directly inside a directory (e.g. iCloud Drive/Family Tree/data.js)
-or under <dir>/db/data.js.
+Never hand-edit data.js. Run via:
+  .venv/bin/python .agents/skills/family-tree-core/scripts/family_tree_cli.py [global flags] <command> [args]
+
+Global flags (must appear BEFORE the subcommand):
+  --db <path>     Data folder containing data.js (or <path>/db/data.js).
+                  Defaults to FAMILY_TREE_DB env var, then ./db.
+  --dry-run       Validate and print exact preview without writing data.js or images.
+  --json          Emit structured JSON output instead of plain text.
 """
 
 from __future__ import annotations
 
 import argparse
+import collections
 import datetime as dt
-import difflib
 import json
 import os
+import random
 import re
 import shutil
+import string
 import subprocess
 import sys
 import tempfile
-from collections import deque
-from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-MAX_BACKUPS = 30
-MAX_PHOTO_WIDTH = 480
+# Locate repository root (4 levels up: scripts -> family-tree-core -> skills -> .agents -> repo)
+APP_ROOT = Path(__file__).resolve().parents[4]
+if str(APP_ROOT) not in sys.path:
+    sys.path.insert(0, str(APP_ROOT))
+
+from server import (  # noqa: E402
+    MAX_IMAGE_WIDTH,
+    SAFE_ID_RE,
+    atomic_write_bytes,
+    ensure_jpeg_max_width,
+    format_data_js,
+    parse_data_js,
+    validate_v2_db,
+)
+
+MAX_BACKUPS = 50
+MAX_STATUS_LEN = 10
 PHOTO_DUPLICATE_SUFFIX = re.compile(r"^(?P<base>.+?)(?: \((?P<paren>\d+)\)| (?P<spaced>\d+))$")
-HEADER_COMMENT = """/* ============================================================================
- * Family Tree — Pure Database (no runtime logic)
- *
- * - branches: display order & labels for ancestral roots
- * - primaryParents: which parent anchors a couple when both spouses connect
- * - people: couples/individuals grouped by branch in birth order
- *
- * Derived fields (gender defaults, calling, fallback color, image path,
- * "Expired" life suffix, validation) are computed by scripts/graph.js.
- * ============================================================================ */
-"""
+ANONYMOUS_TOKENS = {"", "unknown", "unnamed", "?", "tbd", "n/a", "na", "none"}
 
 
 # ---------------------------------------------------------------------------
-# Errors & Helpers
+# Errors & Output
 # ---------------------------------------------------------------------------
 
 
 class CliError(Exception):
-    """User-facing error with optional exit code."""
+    """User-facing CLI error with optional exit code and JSON metadata."""
 
     def __init__(self, message: str, exit_code: int = 1, details: dict[str, Any] | None = None):
         super().__init__(message)
@@ -56,2335 +66,1814 @@ class CliError(Exception):
         self.details = details or {}
 
 
-def is_placeholder_name(name: str | None) -> bool:
-    cleaned = re.sub(r"^Lt\.\s+", "", str(name or ""), flags=re.IGNORECASE).strip().lower()
-    if not cleaned:
-        return True
-    if cleaned in {"unknown", "unnamed", "?", "tbd", "n/a", "na", "none"}:
-        return True
-    return bool(re.match(r"^(unknown|unnamed)\s+(parent|father|mother|ancestor|person|spouse)\b", cleaned))
-
-
-def is_placeholder_branch_label(label: str | None) -> bool:
-    cleaned = str(label or "").strip().lower()
-    return not cleaned or cleaned in {"unknown branch", "unnamed branch", "branch"}
-
-
-def extract_surname(name: str | None) -> str:
-    if is_placeholder_name(name):
-        return ""
-    cleaned = re.sub(r"^Lt\.\s+", "", str(name or ""), flags=re.IGNORECASE).strip()
-    parts = [p for p in cleaned.split() if p]
-    return parts[-1] if len(parts) >= 2 else ""
-
-
-def normalize_gender(value: str | None, default: str | None = None) -> str:
-    if value is None or str(value).strip() == "":
-        if default:
-            return default
-        raise CliError("Gender is required (use male/boy/son/man or female/girl/daughter/woman).")
-    low = str(value).strip().lower()
-    if low in {"m", "male", "boy", "son", "man", "father", "husband", "brother", "uncle"}:
-        return "Male"
-    if low in {"f", "female", "girl", "daughter", "woman", "mother", "wife", "sister", "aunt"}:
-        return "Female"
-    raise CliError(f"Unrecognized gender '{value}'. Use 'male' or 'female'.")
-
-
-def flip_gender(gender: str) -> str:
-    return "Female" if gender == "Male" else "Male"
-
-
-def slugify_id(name: str) -> str:
-    base = re.sub(r"[^a-z0-9]+", "", name.lower())
-    return base or "person"
-
-
-def parse_list_arg(raw: str | None) -> list[str]:
-    if not raw:
-        return []
-    # Support "R,B,H,K", "R -> B -> H -> K", "R→B→H→K", or "R B H K"
-    if "," in raw or "->" in raw or "→" in raw or ";" in raw:
-        parts = re.split(r"[,;]|->|→", raw)
+def emit(args: argparse.Namespace, text: str, data: dict[str, Any] | None = None) -> None:
+    if args.json:
+        payload: dict[str, Any] = {"ok": True}
+        if data:
+            payload.update(data)
+        payload.setdefault("message", text)
+        print(json.dumps(payload, indent=2, ensure_ascii=False))
     else:
-        parts = raw.split()
-    return [p.strip() for p in parts if p.strip()]
+        print(text)
 
 
-def parse_bool_flag(raw: str) -> bool:
-    low = raw.strip().lower()
-    if low in {"true", "1", "yes", "y"}:
-        return True
-    if low in {"false", "0", "no", "n"}:
-        return False
-    raise CliError(f"Expected true or false, got '{raw}'.")
+# ---------------------------------------------------------------------------
+# Database Resolution, Load, Backup & Save
+# ---------------------------------------------------------------------------
 
 
-def parse_relative_date(expr: str, today: dt.date | None = None) -> dt.date:
-    base = today or dt.date.today()
-    low = re.sub(r"\s+", " ", expr.strip().lower())
-    if low == "today":
-        return base
-    if low == "yesterday":
-        return base - dt.timedelta(days=1)
-    if low in {"day before yesterday", "2 days ago"}:
-        return base - dt.timedelta(days=2)
-    m = re.fullmatch(r"(\d+)\s+days?\s+ago", low)
-    if m:
-        return base - dt.timedelta(days=int(m.group(1)))
-    m = re.fullmatch(r"(\d+)\s+weeks?\s+ago", low)
-    if m:
-        return base - dt.timedelta(weeks=int(m.group(1)))
-    if low == "last month":
-        first = base.replace(day=1)
-        prev = first - dt.timedelta(days=1)
-        return prev.replace(day=min(base.day, prev.day))
-    if low == "last year":
-        try:
-            return base.replace(year=base.year - 1)
-        except ValueError:
-            return base.replace(year=base.year - 1, day=28)
-    raise CliError(
-        f"Unrecognized relative date '{expr}'. "
-        "Supported: today, yesterday, 'N days ago', 'N weeks ago', 'last month', 'last year'."
-    )
-
-
-def format_life_with_expiry(existing_life: str | None, expiry_token: str) -> str:
-    life = (existing_life or "").strip()
-    if not life:
-        return expiry_token
-    # Replace an existing Expired... segment if present; keep other notes (e.g. Retired).
-    parts = [p.strip() for p in re.split(r",\s*", life) if p.strip()]
-    kept = [p for p in parts if not re.match(r"^exp(?:ired)?\b", p, flags=re.IGNORECASE)]
-    kept.append(expiry_token)
-    return ", ".join(kept)
-
-
-def find_repo_root() -> Path:
-    # .agents/skills/family-tree-core/scripts/family_tree_cli.py -> repo root is 4 parents up
-    here = Path(__file__).resolve()
-    for parent in here.parents:
-        if (parent / "scripts" / "graph.js").is_file() or (parent / ".git").exists():
-            return parent
-    return Path.cwd()
-
-
-def resolve_db_paths(explicit: str | None) -> tuple[Path, Path]:
-    """Return (db_dir, data_js_path)."""
+def resolve_db_dir(explicit: str | None) -> tuple[Path, Path]:
     candidates: list[Path] = []
     if explicit:
         raw = Path(explicit).expanduser()
-        if raw.is_file():
-            return raw.resolve().parent, raw.resolve()
         candidates.extend([raw, raw / "db"])
     else:
         env_db = os.environ.get("FAMILY_TREE_DB")
         if env_db:
             raw = Path(env_db).expanduser()
-            if raw.is_file():
-                return raw.resolve().parent, raw.resolve()
             candidates.extend([raw, raw / "db"])
-        repo_root = find_repo_root()
-        candidates.extend([Path.cwd() / "db", repo_root / "db"])
+        candidates.append(APP_ROOT / "db")
 
+    seen: set[str] = set()
     for cand in candidates:
-        try:
-            data_file = cand / "data.js"
-            if data_file.is_file():
-                return cand.resolve(), data_file.resolve()
-        except OSError:
+        key = str(cand)
+        if key in seen:
             continue
+        seen.add(key)
+        data_file = cand / "data.js"
+        if data_file.is_file():
+            return cand.resolve(), data_file.resolve()
 
-    hint = explicit or "env FAMILY_TREE_DB or ./db"
     raise CliError(
-        f"Could not find data.js ({hint}). Pass --db \"/path/to/Family Tree\" or link ./db."
+        "Could not locate data.js. Pass --db <folder> (e.g. --db docs/demo/db) "
+        "or set FAMILY_TREE_DB."
     )
 
 
-# ---------------------------------------------------------------------------
-# Minimal JS Object Literal Parser (comments, unquoted keys, trailing commas)
-# ---------------------------------------------------------------------------
+def load_db(explicit_db: str | None) -> tuple[Path, Path, dict[str, Any]]:
+    db_dir, data_file = resolve_db_dir(explicit_db)
+    try:
+        db = parse_data_js(data_file)
+    except Exception as exc:
+        raise CliError(
+            f"Could not parse '{data_file}': {exc}. "
+            "If this is a legacy v1 data.js, run: "
+            f".venv/bin/python scripts/migrate_v2.py \"{data_file}\""
+        ) from exc
+
+    if db.get("version") != 2 or not isinstance(db.get("people"), dict):
+        raise CliError(
+            f"'{data_file}' is not a Family Tree v2 database (version={db.get('version')!r}). "
+            f"Run: .venv/bin/python scripts/migrate_v2.py \"{data_file}\""
+        )
+
+    db.setdefault("imageDir", "db/images")
+    db.setdefault("useImages", True)
+    db.setdefault("branches", [])
+    db.setdefault("marriages", {})
+    db.setdefault("husbandWifeOrder", {})
+    db.setdefault("wifeMarriageOrder", {})
+    db.setdefault("daughterStatus", {})
+    return db_dir, data_file, db
 
 
-class _JsParser:
-    def __init__(self, text: str):
-        self.text = text
-        self.n = len(text)
-        self.pos = 0
+def create_backup(db_dir: Path, data_file: Path) -> Path:
+    backups_dir = db_dir / "backups"
+    backups_dir.mkdir(parents=True, exist_ok=True)
+    stamp = dt.datetime.now().strftime("%Y%m%d-%H%M%S-%f")
+    target = backups_dir / f"data-{stamp}.js"
+    shutil.copy2(data_file, target)
 
-    def _skip_ws_and_comments(self) -> None:
-        text, n = self.text, self.n
-        while self.pos < n:
-            ch = text[self.pos]
-            if ch in " \t\r\n\ufeff":
-                self.pos += 1
-            elif ch == "/" and self.pos + 1 < n and text[self.pos + 1] == "/":
-                self.pos += 2
-                while self.pos < n and text[self.pos] != "\n":
-                    self.pos += 1
-            elif ch == "/" and self.pos + 1 < n and text[self.pos + 1] == "*":
-                end = text.find("*/", self.pos + 2)
-                if end == -1:
-                    raise CliError("Unterminated block comment in data.js.")
-                self.pos = end + 2
-            else:
-                break
-
-    def _parse_string(self) -> str:
-        quote = self.text[self.pos]
-        self.pos += 1
-        out: list[str] = []
-        escapes = {
-            "n": "\n",
-            "r": "\r",
-            "t": "\t",
-            "\\": "\\",
-            '"': '"',
-            "'": "'",
-            "b": "\b",
-            "f": "\f",
-        }
-        while self.pos < self.n:
-            ch = self.text[self.pos]
-            self.pos += 1
-            if ch == quote:
-                return "".join(out)
-            if ch == "\\":
-                if self.pos >= self.n:
-                    raise CliError("Unterminated escape sequence in data.js.")
-                nxt = self.text[self.pos]
-                self.pos += 1
-                if nxt == "u" and self.pos + 4 <= self.n:
-                    hex_val = self.text[self.pos : self.pos + 4]
-                    out.append(chr(int(hex_val, 16)))
-                    self.pos += 4
-                else:
-                    out.append(escapes.get(nxt, nxt))
-            else:
-                out.append(ch)
-        raise CliError("Unterminated string literal in data.js.")
-
-    def _parse_identifier(self) -> str:
-        start = self.pos
-        while self.pos < self.n and (self.text[self.pos].isalnum() or self.text[self.pos] in "_$"):
-            self.pos += 1
-        if self.pos == start:
-            raise CliError(f"Expected identifier at position {self.pos} in data.js.")
-        return self.text[start : self.pos]
-
-    def _parse_number(self) -> int | float:
-        m = re.match(r"-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?", self.text[self.pos :])
-        if not m:
-            raise CliError(f"Invalid number at position {self.pos} in data.js.")
-        raw = m.group(0)
-        self.pos += len(raw)
-        if "." in raw or "e" in raw.lower():
-            return float(raw)
-        return int(raw)
-
-    def parse_value(self) -> Any:
-        self._skip_ws_and_comments()
-        if self.pos >= self.n:
-            raise CliError("Unexpected end of data.js while parsing value.")
-        ch = self.text[self.pos]
-        if ch == "{":
-            return self.parse_object()
-        if ch == "[":
-            return self.parse_array()
-        if ch in ('"', "'"):
-            return self._parse_string()
-        if ch == "-" or ch.isdigit():
-            return self._parse_number()
-        ident = self._parse_identifier()
-        if ident == "true":
-            return True
-        if ident == "false":
-            return False
-        if ident == "null":
-            return None
-        raise CliError(f"Unsupported literal '{ident}' at position {self.pos} in data.js.")
-
-    def parse_object(self) -> dict[str, Any]:
-        self.pos += 1  # consume '{'
-        obj: dict[str, Any] = {}
-        while True:
-            self._skip_ws_and_comments()
-            if self.pos >= self.n:
-                raise CliError("Unterminated object in data.js.")
-            if self.text[self.pos] == "}":
-                self.pos += 1
-                return obj
-            if self.text[self.pos] in ('"', "'"):
-                key = self._parse_string()
-            else:
-                key = self._parse_identifier()
-            self._skip_ws_and_comments()
-            if self.pos >= self.n or self.text[self.pos] != ":":
-                raise CliError(f"Expected ':' after key '{key}' in data.js.")
-            self.pos += 1
-            obj[key] = self.parse_value()
-            self._skip_ws_and_comments()
-            if self.pos < self.n and self.text[self.pos] == ",":
-                self.pos += 1
-                continue
-            if self.pos < self.n and self.text[self.pos] == "}":
-                self.pos += 1
-                return obj
-            raise CliError(f"Expected ',' or '}}' after key '{key}' in data.js.")
-
-    def parse_array(self) -> list[Any]:
-        self.pos += 1  # consume '['
-        arr: list[Any] = []
-        while True:
-            self._skip_ws_and_comments()
-            if self.pos >= self.n:
-                raise CliError("Unterminated array in data.js.")
-            if self.text[self.pos] == "]":
-                self.pos += 1
-                return arr
-            arr.append(self.parse_value())
-            self._skip_ws_and_comments()
-            if self.pos < self.n and self.text[self.pos] == ",":
-                self.pos += 1
-                continue
-            if self.pos < self.n and self.text[self.pos] == "]":
-                self.pos += 1
-                return arr
-            raise CliError(f"Expected ',' or ']' at position {self.pos} in data.js.")
+    all_backups = sorted(backups_dir.glob("data-*.js"))
+    if len(all_backups) > MAX_BACKUPS:
+        for old in all_backups[: len(all_backups) - MAX_BACKUPS]:
+            old.unlink(missing_ok=True)
+    return target
 
 
-def parse_data_js(text: str) -> dict[str, Any]:
-    # Strip leading assignment like `const FAMILY_DB = { ... };`
-    m = re.search(r"\b(?:const|let|var)\s+FAMILY_DB\s*=\s*|window\.FAMILY_DB\s*=\s*", text)
-    if not m:
-        raise CliError("Could not find 'const FAMILY_DB = ...' assignment in data.js.")
-    parser = _JsParser(text)
-    parser.pos = m.end()
-    data = parser.parse_value()
-    if isinstance(data, list):
-        data = {"imageDir": "db/images", "branches": [], "primaryParents": {}, "people": data}
-    if not isinstance(data, dict):
-        raise CliError("FAMILY_DB must be an object.")
-    data.setdefault("imageDir", "db/images")
-    data.setdefault("branches", [])
-    data.setdefault("primaryParents", {})
-    data.setdefault("people", [])
-    return data
-
-
-def _js_key(key: str) -> str:
-    if re.fullmatch(r"[A-Za-z_$][A-Za-z0-9_$]*", key):
-        return key
-    return json.dumps(key, ensure_ascii=False)
-
-
-def _format_person_obj(person: dict[str, Any], indent: str) -> str:
-    # Keep canonical field ordering for clean diffs.
-    order = ["id", "name", "nickname", "gender", "parent", "kids", "life", "late", "spouse"]
-    keys = [k for k in order if k in person] + [k for k in person if k not in order]
-    lines: list[str] = []
-    inner = indent + "    "
-    for k in keys:
-        v = person[k]
-        if k == "spouse" and isinstance(v, dict):
-            spouse_str = _format_person_obj(v, inner)
-            lines.append(f"{inner}{_js_key(k)}: {spouse_str}")
-        elif k == "kids" and isinstance(v, list):
-            if not v:
-                continue
-            arr = ", ".join(json.dumps(str(item), ensure_ascii=False) for item in v)
-            lines.append(f"{inner}{_js_key(k)}: [{arr}]")
-        else:
-            lines.append(f"{inner}{_js_key(k)}: {json.dumps(v, ensure_ascii=False)}")
-    body = ",\n".join(lines)
-    return "{\n" + body + "\n" + indent + "}"
-
-
-def serialize_data_js(db: dict[str, Any]) -> str:
-    """Serialize FAMILY_DB cleanly, grouped by branch."""
-    groups = group_units_by_branch(db)
-    lines: list[str] = [HEADER_COMMENT.rstrip(), "", "const FAMILY_DB = {"]
-
-    lines.append(f"    imageDir: {json.dumps(db.get('imageDir', 'db/images'), ensure_ascii=False)},")
-    if "useImages" in db:
-        lines.append(f"    useImages: {json.dumps(bool(db['useImages']))},")
-
-    # Preserve any extra top-level keys beyond standard schema.
-    standard_top = {"imageDir", "useImages", "branches", "primaryParents", "people"}
-    for extra_k, extra_v in db.items():
-        if extra_k not in standard_top:
-            lines.append(f"    {_js_key(extra_k)}: {json.dumps(extra_v, ensure_ascii=False)},")
-
-    lines.append("")
-    branches = db.get("branches") or []
-    if branches:
-        lines.append("    branches: [")
-        for i, b in enumerate(branches):
-            comma = "," if i < len(branches) - 1 else ""
-            lines.append(
-                f'        {{ rootId: {json.dumps(b["rootId"], ensure_ascii=False)}, '
-                f'label: {json.dumps(b["label"], ensure_ascii=False)} }}{comma}'
-            )
-        lines.append("    ],")
-    else:
-        lines.append("    branches: [],")
-
-    lines.append("")
-    pp = db.get("primaryParents") or {}
-    if pp:
-        lines.append("    primaryParents: {")
-        pp_items = list(pp.items())
-        for i, (k, v) in enumerate(pp_items):
-            comma = "," if i < len(pp_items) - 1 else ""
-            lines.append(f"        {_js_key(k)}: {json.dumps(v, ensure_ascii=False)}{comma}")
-        lines.append("    },")
-    else:
-        lines.append("    primaryParents: {},")
-
-    lines.append("")
-    lines.append("    people: [")
-
-    emitted_units = 0
-    total_units = sum(len(u) for _, u in groups)
-    for label, units in groups:
-        if not units:
-            continue
-        unit_word = "unit" if len(units) == 1 else "units"
-        lines.append("        // ----------------------------------------------------------------")
-        lines.append(f"        // {label} ({len(units)} {unit_word})")
-        lines.append("        // ----------------------------------------------------------------")
-        for unit in units:
-            emitted_units += 1
-            comma = "," if emitted_units < total_units else ""
-            formatted = _format_person_obj(unit, "        ")
-            lines.append(f"        {formatted}{comma}")
-        if emitted_units < total_units:
-            lines.append("")
-
-    lines.append("    ]")
-    lines.append("};")
-    lines.append("")
-    return "\n".join(lines)
+def save_db(
+    db_dir: Path,
+    data_file: Path,
+    db: dict[str, Any],
+    dry_run: bool = False,
+) -> Path | None:
+    errors = validate_v2_db(db)
+    if errors:
+        raise CliError(
+            "Validation failed; refusing to save:\n  - " + "\n  - ".join(errors),
+            details={"errors": errors},
+        )
+    if dry_run:
+        return None
+    backup_path = create_backup(db_dir, data_file)
+    payload = format_data_js(db).encode("utf-8")
+    atomic_write_bytes(data_file, payload)
+    return backup_path
 
 
 # ---------------------------------------------------------------------------
-# Graph Indexing, Branch Labeling & Validation
+# Helpers: Normalization, IDs, Formatting, Graph Traversal
 # ---------------------------------------------------------------------------
 
 
-@dataclass
-class PersonRef:
-    person: dict[str, Any]
-    unit: dict[str, Any]
-    is_spouse: bool
-    gender: str
-
-
-def index_db(db: dict[str, Any]) -> tuple[dict[str, PersonRef], dict[str, dict[str, Any]], dict[str, str]]:
-    """Return (by_person_id, by_unit_id, unit_id_of)."""
-    by_person: dict[str, PersonRef] = {}
-    by_unit: dict[str, dict[str, Any]] = {}
-    unit_id_of: dict[str, str] = {}
-
-    for unit in db.get("people", []):
-        uid = unit["id"]
-        primary_gender = unit.get("gender") or "Male"
-        by_unit[uid] = unit
-        unit_id_of[uid] = uid
-        by_person[uid] = PersonRef(person=unit, unit=unit, is_spouse=False, gender=primary_gender)
-        spouse = unit.get("spouse")
-        if isinstance(spouse, dict) and spouse.get("id"):
-            sid = spouse["id"]
-            unit_id_of[sid] = uid
-            by_person[sid] = PersonRef(
-                person=spouse,
-                unit=unit,
-                is_spouse=True,
-                gender=flip_gender(primary_gender),
-            )
-    return by_person, by_unit, unit_id_of
-
-
-def build_unit_edges(db: dict[str, Any]) -> tuple[dict[str, list[str]], dict[str, list[str]], dict[tuple[str, str], list[str]]]:
-    """Return (parent_units, child_units, child_person_ids_for_edge)."""
-    by_person, by_unit, unit_id_of = index_db(db)
-    parent_units: dict[str, list[str]] = {uid: [] for uid in by_unit}
-    child_units: dict[str, list[str]] = {uid: [] for uid in by_unit}
-    edge_children: dict[tuple[str, str], list[str]] = {}
-
-    def link(child_uid: str, parent_raw: str, child_pid: str) -> None:
-        p_uid = unit_id_of.get(parent_raw)
-        if not p_uid or p_uid == child_uid:
-            return
-        if p_uid not in parent_units[child_uid]:
-            parent_units[child_uid].append(p_uid)
-            child_units[p_uid].append(child_uid)
-        edge_children.setdefault((p_uid, child_uid), [])
-        if child_pid not in edge_children[(p_uid, child_uid)]:
-            edge_children[(p_uid, child_uid)].append(child_pid)
-
-    for unit in db.get("people", []):
-        uid = unit["id"]
-        if unit.get("parent"):
-            link(uid, unit["parent"], uid)
-        spouse = unit.get("spouse")
-        if isinstance(spouse, dict) and spouse.get("parent"):
-            link(uid, spouse["parent"], spouse["id"])
-
-    for unit in db.get("people", []):
-        uid = unit["id"]
-        for kid_id in unit.get("kids") or []:
-            k_uid = unit_id_of.get(kid_id)
-            if k_uid and k_uid != uid:
-                link(k_uid, uid, kid_id)
-
-    return parent_units, child_units, edge_children
-
-
-def get_roots(db: dict[str, Any]) -> list[str]:
-    parent_units, _, _ = build_unit_edges(db)
-    branch_order = [b["rootId"] for b in db.get("branches", []) if b.get("rootId")]
-    roots = [u["id"] for u in db.get("people", []) if not parent_units.get(u["id"])]
-
-    def sort_key(rid: str) -> tuple[int, int, str]:
-        if rid in branch_order:
-            return (0, branch_order.index(rid), rid)
-        return (1, 0, rid)
-
-    roots.sort(key=sort_key)
-    return roots
-
-
-def infer_branch_label(db: dict[str, Any], root_id: str) -> str:
-    """Infer '<Surname> Branch' for a root unit (handles virtual unnamed parents)."""
-    by_person, by_unit, unit_id_of = index_db(db)
-    _, child_units, edge_children = build_unit_edges(db)
-    root = by_unit.get(root_id)
-    if not root:
-        return "Unnamed Branch"
-
-    direct = extract_surname(root.get("name"))
-    if direct:
-        return f"{direct} Branch"
-    spouse = root.get("spouse")
-    if isinstance(spouse, dict):
-        sp_surname = extract_surname(spouse.get("name"))
-        if sp_surname:
-            return f"{sp_surname} Branch"
-    if not is_placeholder_name(root.get("name")):
-        return f"{root['name'].strip().split()[-1]} Branch"
-    if isinstance(spouse, dict) and not is_placeholder_name(spouse.get("name")):
-        return f"{spouse['name'].strip().split()[-1]} Branch"
-
-    # Descendant surnames are not evidence of the surnames of an unnamed
-    # parent couple. Keep virtual roots explicitly unknown instead of
-    # presenting an inferred descendant surname as the parents' branch.
-    if is_placeholder_name(root.get("name")) and (
-        not isinstance(spouse, dict) or is_placeholder_name(spouse.get("name"))
-    ):
-        return "Unknown Branch"
-
-    def ordered_child_units(uid: str) -> list[str]:
-        ordered: list[str] = []
-        uobj = by_unit.get(uid)
-        if uobj:
-            for kid_id in uobj.get("kids") or []:
-                kuid = unit_id_of.get(kid_id)
-                if kuid and kuid not in ordered:
-                    ordered.append(kuid)
-        for kuid in child_units.get(uid, []):
-            if kuid not in ordered:
-                ordered.append(kuid)
-        return ordered
-
-    def find_surname_bfs(male_only: bool, include_spouses: bool) -> str:
-        visited = {root_id}
-        queue = deque([root_id])
-        while queue:
-            uid = queue.popleft()
-            for kuid in ordered_child_units(uid):
-                if kuid in visited:
-                    continue
-                kunit = by_unit.get(kuid)
-                if not kunit:
-                    continue
-                cids = edge_children.get((uid, kuid), [])
-                child_ref = by_person.get(cids[0]) if cids else by_person.get(kuid)
-                if male_only and child_ref and child_ref.gender != "Male":
-                    continue
-                if child_ref:
-                    sn = extract_surname(child_ref.person.get("name"))
-                    if sn:
-                        return sn
-                if include_spouses and child_ref and kunit["id"] != child_ref.person["id"]:
-                    sn = extract_surname(kunit.get("name"))
-                    if sn:
-                        return sn
-                visited.add(kuid)
-                queue.append(kuid)
+def clean_name_input(raw: str | None) -> str:
+    s = str(raw or "").strip()
+    if s.lower() in ANONYMOUS_TOKENS:
         return ""
-
-    for male_only, inc_spouses in ((True, False), (False, False), (False, True)):
-        sn = find_surname_bfs(male_only, inc_spouses)
-        if sn:
-            return f"{sn} Branch"
-    return "Unknown Branch"
+    return s
 
 
-def sync_branch_labels(db: dict[str, Any]) -> list[str]:
-    """Ensure every root has a branch entry, inferring labels only for new entries."""
-    roots = get_roots(db)
-    existing = {b["rootId"]: b["label"] for b in db.get("branches", []) if b.get("rootId")}
-    changes: list[str] = []
-    new_branches: list[dict[str, str]] = []
-
-    for rid in roots:
-        if rid in existing:
-            label = existing[rid]
-        else:
-            label = infer_branch_label(db, rid)
-            changes.append(f"Added branch entry for '{rid}': '{label}'")
-        new_branches.append({"rootId": rid, "label": label})
-
-    db["branches"] = new_branches
-    return changes
+def is_anonymous(person: dict[str, Any] | None) -> bool:
+    if not person:
+        return True
+    name = str(person.get("name") or "").strip()
+    nick = str(person.get("nickname") or "").strip()
+    return (not name or name.lower() in ANONYMOUS_TOKENS) and not nick
 
 
-def group_units_by_branch(db: dict[str, Any]) -> list[tuple[str, list[dict[str, Any]]]]:
-    """Order units cleanly in DFS birth order under each branch root."""
-    _, by_unit, unit_id_of = index_db(db)
-    parent_units, child_units, _ = build_unit_edges(db)
-    primary_parents = db.get("primaryParents") or {}
-
-    primary_parent_of: dict[str, str] = {}
-    for uid, ps in parent_units.items():
-        if not ps:
-            continue
-        pref = primary_parents.get(uid)
-        primary_parent_of[uid] = pref if pref in ps else ps[0]
-
-    tree_kids: dict[str, list[str]] = {uid: [] for uid in by_unit}
-    for uid, unit in by_unit.items():
-        ordered: list[str] = []
-        seen: set[str] = set()
-        for kid_id in unit.get("kids") or []:
-            kuid = unit_id_of.get(kid_id)
-            if kuid and primary_parent_of.get(kuid) == uid and kuid not in seen:
-                ordered.append(kuid)
-                seen.add(kuid)
-        for kuid in child_units.get(uid, []):
-            if primary_parent_of.get(kuid) == uid and kuid not in seen:
-                ordered.append(kuid)
-                seen.add(kuid)
-        tree_kids[uid] = ordered
-
-    branch_labels = {b["rootId"]: b["label"] for b in db.get("branches", [])}
-    roots = get_roots(db)
-    visited: set[str] = set()
-    groups: list[tuple[str, list[dict[str, Any]]]] = []
-
-    def dfs(uid: str, bucket: list[dict[str, Any]]) -> None:
-        if uid in visited or uid not in by_unit:
-            return
-        visited.add(uid)
-        bucket.append(by_unit[uid])
-        for kuid in tree_kids.get(uid, []):
-            dfs(kuid, bucket)
-
-    for rid in roots:
-        bucket: list[dict[str, Any]] = []
-        dfs(rid, bucket)
-        label = branch_labels.get(rid, "Unnamed Branch")
-        groups.append((label, bucket))
-
-    # Any disconnected/cyclic leftovers get preserved at the end rather than dropped.
-    leftovers = [u for u in db.get("people", []) if u["id"] not in visited]
-    if leftovers:
-        groups.append(("Unassigned", leftovers))
-    return groups
+def display_name(person: dict[str, Any] | None, pid: str = "") -> str:
+    if not person:
+        return pid or "(missing)"
+    name = str(person.get("name") or "").strip()
+    nick = str(person.get("nickname") or "").strip()
+    if name:
+        return f"{name} ({nick})" if nick else name
+    if nick:
+        return f"({nick})"
+    return f"Unnamed [{pid or person.get('id', '?')}]"
 
 
-def unique_id(db: dict[str, Any], seed: str, fallback: str = "person") -> str:
-    by_person, _, _ = index_db(db)
-    existing = set(by_person.keys())
-    base = slugify_id(seed) if seed else fallback
-    if base not in existing:
+def short_name(person: dict[str, Any] | None, pid: str = "") -> str:
+    if not person:
+        return pid or "?"
+    name = str(person.get("name") or "").strip()
+    if name:
+        return name
+    nick = str(person.get("nickname") or "").strip()
+    if nick:
+        return nick
+    return f"Unnamed[{pid or person.get('id', '?')}]"
+
+
+def parse_gender(raw: str | None, default: str | None = None) -> str:
+    if raw is None or not str(raw).strip():
+        if default is not None:
+            return default
+        raise CliError("Gender is required. Pass --gender male (or M) or --gender female (or F).")
+    s = str(raw).strip().lower()
+    if s in {"m", "male", "man", "boy", "son", "father", "husband", "brother", "uncle", "grandfather"}:
+        return "M"
+    if s in {"f", "female", "woman", "girl", "daughter", "mother", "wife", "sister", "aunt", "grandmother"}:
+        return "F"
+    raise CliError(f"Invalid gender '{raw}'. Use male/M or female/F.")
+
+
+def opposite_gender(g: str) -> str:
+    return "F" if g == "M" else "M"
+
+
+def parse_bool(raw: str) -> bool:
+    s = str(raw).strip().lower()
+    if s in {"1", "true", "yes", "y", "on"}:
+        return True
+    if s in {"0", "false", "no", "n", "off"}:
+        return False
+    raise CliError(f"Invalid boolean '{raw}'. Use true or false.")
+
+
+def slugify(text: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "", str(text or "").lower())[:24]
+
+
+def random_token(length: int = 5) -> str:
+    chars = string.ascii_lowercase + string.digits
+    return "".join(random.choice(chars) for _ in range(length))
+
+
+def generate_person_id(db: dict[str, Any], name_hint: str = "") -> str:
+    people = db["people"]
+    base = slugify(name_hint) or "anon"
+    candidate = base if (name_hint and base not in people and SAFE_ID_RE.match(base)) else f"{base}_{random_token(5)}"
+    while candidate in people or not SAFE_ID_RE.match(candidate):
+        candidate = f"{base}_{random_token(6)}"
+    return candidate
+
+
+def generate_marriage_id(db: dict[str, Any], hid: str, wid: str) -> str:
+    marriages = db["marriages"]
+    base = f"m_{slugify(hid)[:14] or 'h'}_{slugify(wid)[:14] or 'w'}"
+    if base not in marriages:
         return base
-    i = 2
-    while f"{base}{i}" in existing:
-        i += 1
-    return f"{base}{i}"
+    idx = 2
+    while f"{base}_{idx}" in marriages:
+        idx += 1
+    return f"{base}_{idx}"
 
 
-def resolve_person(db: dict[str, Any], query: str) -> PersonRef:
-    by_person, by_unit, _ = index_db(db)
-    q = query.strip()
+def suggest_branch_label(name: str) -> str:
+    parts = [p for p in str(name or "").strip().split() if p]
+    if len(parts) >= 2:
+        return f"{parts[-1]} Branch"
+    return "Unknown Branch" if not parts else "New Branch"
+
+
+def parse_death_fields(life_raw: str | None, late_flag: bool) -> tuple[bool, str, str]:
+    """Parse legacy --life strings like 'Expired.2021, Retired' into v2 fields."""
+    deceased = bool(late_flag)
+    death_year = ""
+    note_parts: list[str] = []
+    if life_raw:
+        text = str(life_raw).strip()
+        exp = re.search(r"Expired\.([A-Za-z0-9_-]+)", text, flags=re.IGNORECASE)
+        if exp:
+            deceased = True
+            death_year = exp.group(1)
+            text = re.sub(r"Expired\.[A-Za-z0-9_-]+", "", text, flags=re.IGNORECASE).strip(" ,;")
+        elif re.search(r"\bExpired\b", text, flags=re.IGNORECASE):
+            deceased = True
+            text = re.sub(r"\bExpired\b", "", text, flags=re.IGNORECASE).strip(" ,;")
+        for part in [p.strip() for p in text.split(",")]:
+            if part and part.lower() != "married":
+                note_parts.append(part)
+    return deceased, death_year, ", ".join(note_parts)
+
+
+def make_person(
+    pid: str,
+    name: str,
+    gender: str,
+    nickname: str = "",
+    birth_year: str = "",
+    death_year: str = "",
+    deceased: bool = False,
+    note: str = "",
+) -> dict[str, Any]:
+    return {
+        "id": pid,
+        "name": clean_name_input(name),
+        "nickname": str(nickname or "").strip(),
+        "gender": gender,
+        "birthYear": str(birth_year or "").strip(),
+        "deathYear": str(death_year or "").strip(),
+        "deceased": bool(deceased),
+        "note": str(note or "").strip(),
+    }
+
+
+def apply_life_args(args: argparse.Namespace) -> tuple[bool, str, str]:
+    deceased = bool(getattr(args, "deceased", False) or getattr(args, "late", False))
+    death_year = str(getattr(args, "death_year", "") or "").strip()
+    note = str(getattr(args, "note", "") or "").strip()
+    life_raw = getattr(args, "life", None)
+    if life_raw:
+        d2, dy2, n2 = parse_death_fields(life_raw, deceased)
+        deceased = deceased or d2
+        if not death_year:
+            death_year = dy2
+        if not note:
+            note = n2
+        elif n2:
+            note = f"{note}, {n2}"
+    if death_year:
+        deceased = True
+    return deceased, death_year, note
+
+
+def resolve_relative_date(expr: str) -> str:
+    s = re.sub(r"\s+", " ", str(expr or "").strip().lower())
+    today = dt.date.today()
+    if s in {"today", "now"}:
+        return today.isoformat()
+    if s == "yesterday":
+        return (today - dt.timedelta(days=1)).isoformat()
+    if s == "day before yesterday":
+        return (today - dt.timedelta(days=2)).isoformat()
+    m = re.fullmatch(r"(\d+)\s+days?\s+ago", s)
+    if m:
+        return (today - dt.timedelta(days=int(m.group(1)))).isoformat()
+    m = re.fullmatch(r"(\d+)\s+weeks?\s+ago", s)
+    if m:
+        return (today - dt.timedelta(weeks=int(m.group(1)))).isoformat()
+    if s == "last year":
+        return str(today.year - 1)
+    if s == "last month":
+        y, mo = today.year, today.month - 1
+        if mo == 0:
+            y -= 1
+            mo = 12
+        return f"{y:04d}-{mo:02d}"
+    raise CliError(
+        f"Unsupported --relative value '{expr}'. Use: today, yesterday, "
+        "day before yesterday, 'N days ago', 'N weeks ago', 'last month', or 'last year'."
+    )
+
+
+def get_parent_marriage_id(db: dict[str, Any], pid: str) -> str | None:
+    for mid, m in db["marriages"].items():
+        if pid in m.get("children", []):
+            return mid
+    return None
+
+
+def get_ordered_marriages(db: dict[str, Any], pid: str) -> list[str]:
+    p = db["people"].get(pid)
+    if not p:
+        return []
+    marriages = db["marriages"]
+    if p["gender"] == "M":
+        listed = list(db["husbandWifeOrder"].get(pid, []))
+        key = "husbandId"
+    else:
+        listed = list(db["wifeMarriageOrder"].get(pid, []))
+        key = "wifeId"
+    seen: set[str] = set()
+    out: list[str] = []
+    for mid in listed:
+        m = marriages.get(mid)
+        if m and m.get(key) == pid and mid not in seen:
+            out.append(mid)
+            seen.add(mid)
+    for mid, m in marriages.items():
+        if m.get(key) == pid and mid not in seen:
+            out.append(mid)
+            seen.add(mid)
+    return out
+
+
+def get_spouses(db: dict[str, Any], pid: str) -> list[tuple[str, str]]:
+    """Return list of (marriage_id, spouse_id) in marriage order."""
+    p = db["people"].get(pid)
+    if not p:
+        return []
+    out: list[tuple[str, str]] = []
+    for mid in get_ordered_marriages(db, pid):
+        m = db["marriages"][mid]
+        sid = m["wifeId"] if p["gender"] == "M" else m["husbandId"]
+        out.append((mid, sid))
+    return out
+
+
+def ensure_marriage_order_entry(db: dict[str, Any], hid: str, wid: str, mid: str) -> None:
+    hl = db["husbandWifeOrder"].setdefault(hid, [])
+    if mid not in hl:
+        hl.append(mid)
+    wl = db["wifeMarriageOrder"].setdefault(wid, [])
+    if mid not in wl:
+        wl.append(mid)
+
+
+def create_marriage(
+    db: dict[str, Any],
+    pid_a: str,
+    pid_b: str,
+    year: str = "",
+    placeholder_status: str = "",
+) -> str:
+    pa = db["people"][pid_a]
+    pb = db["people"][pid_b]
+    if pa["gender"] == pb["gender"]:
+        raise CliError(
+            f"Cannot create marriage between two people with the same gender "
+            f"('{pid_a}' and '{pid_b}', both {pa['gender']})."
+        )
+    hid, wid = (pid_a, pid_b) if pa["gender"] == "M" else (pid_b, pid_a)
+    for mid, m in db["marriages"].items():
+        if m["husbandId"] == hid and m["wifeId"] == wid:
+            return mid
+    mid = generate_marriage_id(db, hid, wid)
+    db["marriages"][mid] = {
+        "id": mid,
+        "husbandId": hid,
+        "wifeId": wid,
+        "year": str(year or "").strip(),
+        "children": [],
+        "placeholderStatus": str(placeholder_status or "").strip()[:MAX_STATUS_LEN],
+    }
+    ensure_marriage_order_entry(db, hid, wid, mid)
+    return mid
+
+
+def ensure_parent_marriage(
+    db: dict[str, Any],
+    parent_id: str,
+    explicit_marriage_id: str | None = None,
+    spouse_name: str = "",
+) -> tuple[str, str | None]:
+    """Return (marriage_id, created_anon_spouse_id_or_None) for adding children."""
+    marriages = db["marriages"]
+    parent = db["people"][parent_id]
+    if explicit_marriage_id:
+        if explicit_marriage_id not in marriages:
+            raise CliError(f"Marriage '{explicit_marriage_id}' not found.")
+        m = marriages[explicit_marriage_id]
+        if parent_id not in (m["husbandId"], m["wifeId"]):
+            raise CliError(
+                f"Person '{parent_id}' is not a partner in marriage '{explicit_marriage_id}'."
+            )
+        return explicit_marriage_id, None
+
+    mids = get_ordered_marriages(db, parent_id)
+    if len(mids) == 1:
+        return mids[0], None
+    if len(mids) > 1:
+        # If only one marriage already matches a supplied spouse name, pick it
+        if spouse_name:
+            target = spouse_name.strip().lower()
+            for mid in mids:
+                m = marriages[mid]
+                sid = m["wifeId"] if parent["gender"] == "M" else m["husbandId"]
+                sp = db["people"].get(sid, {})
+                if sp.get("name", "").lower() == target or sid.lower() == target:
+                    return mid, None
+        options = []
+        for mid in mids:
+            m = marriages[mid]
+            sid = m["wifeId"] if parent["gender"] == "M" else m["husbandId"]
+            sp = db["people"].get(sid)
+            options.append(f"  - --marriage {mid}  (spouse: {display_name(sp, sid)}, children: {len(m['children'])})")
+        raise CliError(
+            f"'{display_name(parent, parent_id)}' has {len(mids)} marriages. "
+            "Re-run with --marriage <id>:\n" + "\n".join(options),
+            exit_code=2,
+            details={"marriages": mids},
+        )
+
+    # Zero marriages: v2 invariant requires a spouse record to hold children
+    sg = opposite_gender(parent["gender"])
+    sid = generate_person_id(db, spouse_name or f"anon_spouse_{parent_id}")
+    db["people"][sid] = make_person(sid, spouse_name, sg)
+    mid = create_marriage(db, parent_id, sid)
+    return mid, (sid if not clean_name_input(spouse_name) else None)
+
+
+def ensure_branch_for_root(db: dict[str, Any], root_id: str, label: str | None = None) -> dict[str, Any]:
+    for br in db["branches"]:
+        if br.get("rootId") == root_id:
+            return br
+    person = db["people"][root_id]
+    lbl = (label or "").strip() or suggest_branch_label(person.get("name", ""))
+    br = {
+        "id": f"b_{root_id}",
+        "rootId": root_id,
+        "label": lbl,
+        "pinnedGen": None,
+    }
+    db["branches"].append(br)
+    return br
+
+
+def replace_branch_root(db: dict[str, Any], old_root_id: str, new_root_id: str, label: str | None = None) -> None:
+    """If old_root_id headed a branch and gains parents, transfer/remove that branch entry."""
+    for br in db["branches"]:
+        if br.get("rootId") == old_root_id:
+            br["rootId"] = new_root_id
+            br["id"] = f"b_{new_root_id}"
+            if label:
+                br["label"] = label
+            return
+
+
+def remove_branch_if_root(db: dict[str, Any], pid: str) -> None:
+    db["branches"] = [br for br in db["branches"] if br.get("rootId") != pid]
+
+
+def insert_child(
+    db: dict[str, Any],
+    marriage_id: str,
+    child_id: str,
+    position: str = "end",
+) -> None:
+    kids = db["marriages"][marriage_id].setdefault("children", [])
+    if child_id in kids:
+        kids.remove(child_id)
+    pos = (position or "end").strip()
+    if pos == "start":
+        kids.insert(0, child_id)
+    elif pos == "end":
+        kids.append(child_id)
+    elif pos.startswith("before:"):
+        target = pos.split(":", 1)[1].strip()
+        if target in kids:
+            kids.insert(kids.index(target), child_id)
+        else:
+            kids.append(child_id)
+    elif pos.startswith("after:"):
+        target = pos.split(":", 1)[1].strip()
+        if target in kids:
+            kids.insert(kids.index(target) + 1, child_id)
+        else:
+            kids.append(child_id)
+    else:
+        raise CliError(f"Invalid --position '{pos}'. Use start, end, before:<id>, or after:<id>.")
+
+
+def ensure_virtual_parents_for(db: dict[str, Any], person_id: str) -> str:
+    """Guarantee person_id belongs to a parent marriage; create virtual unnamed parents if missing."""
+    existing = get_parent_marriage_id(db, person_id)
+    if existing:
+        return existing
+    person = db["people"][person_id]
+    fid = generate_person_id(db, f"unknown_father_{person_id}")
+    mid_person = generate_person_id(db, f"unknown_mother_{person_id}")
+    db["people"][fid] = make_person(fid, "", "M")
+    db["people"][mid_person] = make_person(mid_person, "", "F")
+    pm_id = create_marriage(db, fid, mid_person)
+    db["marriages"][pm_id]["children"].append(person_id)
+
+    # Preserve branch placement: if person_id was a branch head, move the branch root to the new father
+    had_branch = any(br.get("rootId") == person_id for br in db["branches"])
+    if had_branch:
+        replace_branch_root(db, person_id, fid)
+    elif person["gender"] == "M" or not get_ordered_marriages(db, person_id):
+        # Create a new "Unknown Branch" for this new unnamed root pair
+        ensure_branch_for_root(db, fid, "Unknown Branch")
+    return pm_id
+
+
+def describe_person_line(db: dict[str, Any], pid: str) -> str:
+    p = db["people"][pid]
+    g = p["gender"]
+    status = ""
+    if p.get("deceased"):
+        dy = p.get("deathYear")
+        status = f", deceased {dy}" if dy else ", deceased"
+    spouses = [short_name(db["people"].get(sid), sid) for _, sid in get_spouses(db, pid)]
+    sp_txt = f" | spouse: {', '.join(spouses)}" if spouses else ""
+    pm_id = get_parent_marriage_id(db, pid)
+    par_txt = ""
+    if pm_id:
+        pm = db["marriages"][pm_id]
+        fn = short_name(db["people"].get(pm["husbandId"]), pm["husbandId"])
+        mn = short_name(db["people"].get(pm["wifeId"]), pm["wifeId"])
+        par_txt = f" | parents: {fn} & {mn}"
+    return f"id={pid} | {display_name(p, pid)} [{g}{status}]{sp_txt}{par_txt}"
+
+
+def find_matches(db: dict[str, Any], query: str) -> list[str]:
+    q = str(query or "").strip()
     if not q:
-        raise CliError("Person query cannot be empty.")
-    q_low = q.lower()
+        return []
+    people = db["people"]
+    if q in people:
+        return [q]
+    ql = q.lower()
+    exact_id = [pid for pid in people if pid.lower() == ql]
+    if exact_id:
+        return exact_id
+    exact_name = [pid for pid, p in people.items() if (p.get("name") or "").strip().lower() == ql]
+    if exact_name:
+        return exact_name
+    exact_nick = [pid for pid, p in people.items() if (p.get("nickname") or "").strip().lower() == ql]
+    if exact_nick:
+        return exact_nick
+    # Word / prefix / substring fallback
+    partial = []
+    for pid, p in people.items():
+        hay = " ".join([pid, p.get("name") or "", p.get("nickname") or ""]).lower()
+        if ql in hay:
+            partial.append(pid)
+    return sorted(partial)
 
-    # 1. Exact ID match (case-sensitive) — avoids hijacking capitalized name queries
-    #    like "Alex" when multiple people share that name (ids "alex", "alex2").
-    if q in by_person:
-        return by_person[q]
 
-    # 2. Exact full name match
-    exact_name = [r for r in by_person.values() if (r.person.get("name") or "").strip().lower() == q_low]
+def resolve_person(db: dict[str, Any], query: str, label: str = "person") -> str:
+    matches = find_matches(db, query)
+    if not matches:
+        raise CliError(f"No {label} found matching '{query}'. Try `find` to search.")
+    if len(matches) > 1:
+        lines = [f"  - {describe_person_line(db, pid)}" for pid in matches]
+        raise CliError(
+            f"Ambiguous {label} '{query}' ({len(matches)} matches). Re-run with the exact id=...:\n"
+            + "\n".join(lines),
+            exit_code=2,
+            details={"candidates": matches},
+        )
+    return matches[0]
+
+
+def format_kids_sequence(db: dict[str, Any], kids: list[str]) -> str:
+    if not kids:
+        return "(none)"
+    return " -> ".join(f"{short_name(db['people'].get(cid), cid)} ({cid})" for cid in kids)
+
+
+def parse_ordered_tokens(raw: str) -> list[str]:
+    text = str(raw or "").strip()
+    if not text:
+        return []
+    if "," in text:
+        parts = text.split(",")
+    elif "->" in text:
+        parts = text.split("->")
+    elif "→" in text:
+        parts = text.split("→")
+    else:
+        parts = text.split()
+    return [p.strip() for p in parts if p.strip()]
+
+
+def resolve_child_token(db: dict[str, Any], kids: list[str], token: str) -> str:
+    tl = token.strip().lower()
+    for cid in kids:
+        if cid.lower() == tl:
+            return cid
+    exact_name = [cid for cid in kids if (db["people"][cid].get("name") or "").strip().lower() == tl]
     if len(exact_name) == 1:
         return exact_name[0]
     if len(exact_name) > 1:
-        raise _ambiguous_error(q, exact_name, by_person)
-
-    # 3. Case-insensitive ID match (only if not ambiguous by exact full name)
-    for pid, ref in by_person.items():
-        if pid.lower() == q_low:
-            return ref
-
-    # 3. Exact nickname match
-    exact_nick = [r for r in by_person.values() if (r.person.get("nickname") or "").strip().lower() == q_low]
+        raise CliError(f"Ambiguous child '{token}': {', '.join(exact_name)}.", exit_code=2)
+    exact_nick = [cid for cid in kids if (db["people"][cid].get("nickname") or "").strip().lower() == tl]
     if len(exact_nick) == 1:
         return exact_nick[0]
-    if len(exact_nick) > 1:
-        raise _ambiguous_error(q, exact_nick, by_person)
-
-    # 4. Exact first-name match
-    first_match = [
-        r for r in by_person.values()
-        if (r.person.get("name") or "").strip().split()[:1]
-        and (r.person.get("name") or "").strip().split()[0].lower() == q_low
-    ]
-    if len(first_match) == 1:
-        return first_match[0]
-    if len(first_match) > 1:
-        raise _ambiguous_error(q, first_match, by_person)
-
-    # 5. Substring match on id / name / nickname
     sub = [
-        r for r in by_person.values()
-        if q_low in r.person["id"].lower()
-        or q_low in (r.person.get("name") or "").lower()
-        or q_low in (r.person.get("nickname") or "").lower()
+        cid for cid in kids
+        if tl in (db["people"][cid].get("name") or "").lower()
+        or tl in (db["people"][cid].get("nickname") or "").lower()
+        or tl in cid.lower()
     ]
     if len(sub) == 1:
         return sub[0]
     if len(sub) > 1:
-        raise _ambiguous_error(q, sub, by_person)
-
-    # 6. Suggestions on zero match
-    candidates = sorted({r.person.get("name", "") for r in by_person.values() if r.person.get("name")})
-    suggestions = difflib.get_close_matches(q, candidates, n=5, cutoff=0.45)
-    hint = f" Did you mean: {', '.join(suggestions)}?" if suggestions else ""
-    raise CliError(f"Person '{query}' not found.{hint}", exit_code=2)
+        raise CliError(f"Ambiguous child '{token}': {', '.join(sub)}.", exit_code=2)
+    raise CliError(f"Child '{token}' is not in this parent's children list: {format_kids_sequence(db, kids)}")
 
 
-def describe_ref(ref: PersonRef, by_person: dict[str, PersonRef]) -> str:
-    p = ref.person
-    parts = [f"id={p['id']}", f"name={p.get('name', '')}", f"gender={ref.gender}"]
-    if p.get("nickname"):
-        parts.append(f"nick={p['nickname']}")
-    if p.get("parent") and p["parent"] in by_person:
-        parts.append(f"parent={by_person[p['parent']].person.get('name')} ({p['parent']})")
-    if not ref.is_spouse and isinstance(ref.unit.get("spouse"), dict):
-        parts.append(f"spouse={ref.unit['spouse'].get('name')}")
-    elif ref.is_spouse:
-        parts.append(f"spouse={ref.unit.get('name')}")
-    if p.get("life"):
-        parts.append(f"life={p['life']}")
-    return " | ".join(parts)
+def resolve_branch(db: dict[str, Any], query: str) -> dict[str, Any]:
+    ql = str(query or "").strip().lower()
+    for br in db["branches"]:
+        if (br.get("id") or "").lower() == ql or (br.get("rootId") or "").lower() == ql:
+            return br
+    for br in db["branches"]:
+        if (br.get("label") or "").lower() == ql:
+            return br
+    partial = [
+        br for br in db["branches"]
+        if ql in (br.get("id") or "").lower()
+        or ql in (br.get("rootId") or "").lower()
+        or ql in (br.get("label") or "").lower()
+    ]
+    if len(partial) == 1:
+        return partial[0]
+    if len(partial) > 1:
+        raise CliError(
+            "Ambiguous branch. Matches: " + ", ".join(f"{b['id']} ({b['label']})" for b in partial),
+            exit_code=2,
+        )
+    raise CliError(f"No branch found matching '{query}'. Run `branches` to list them.")
 
 
-def _ambiguous_error(query: str, matches: list[PersonRef], by_person: dict[str, PersonRef]) -> CliError:
-    lines = [f"Multiple people matched '{query}'. Re-run with the exact ID:"]
-    for m in matches[:12]:
-        lines.append(f"  - {describe_ref(m, by_person)}")
-    return CliError(
-        "\n".join(lines),
-        exit_code=2,
-        details={"candidates": [m.person["id"] for m in matches[:12]]},
-    )
+def find_shortest_path(db: dict[str, Any], origin: str, target: str) -> list[tuple[str, str]]:
+    """BFS returning list of (person_id, edge_label_into_person). Origin has label 'ORIGIN'."""
+    if origin == target:
+        return [(origin, "ORIGIN")]
 
+    adj: dict[str, list[tuple[str, str]]] = collections.defaultdict(list)
+    people = db["people"]
+    for mid, m in db["marriages"].items():
+        hid, wid = m["husbandId"], m["wifeId"]
+        adj[hid].append((wid, "WIFE"))
+        adj[wid].append((hid, "HUSBAND"))
+        for cid in m.get("children", []):
+            cg = people[cid]["gender"]
+            adj[hid].append((cid, "SON" if cg == "M" else "DAUGHTER"))
+            adj[wid].append((cid, "SON" if cg == "M" else "DAUGHTER"))
+            adj[cid].append((hid, "FATHER"))
+            adj[cid].append((wid, "MOTHER"))
 
-def get_parent_unit_of_person(db: dict[str, Any], ref: PersonRef) -> dict[str, Any] | None:
-    _, by_unit, unit_id_of = index_db(db)
-    pid = ref.person.get("parent")
-    if pid and pid in unit_id_of:
-        return by_unit[unit_id_of[pid]]
-    # Fall back to searching unit.kids
-    for unit in db.get("people", []):
-        if ref.person["id"] in (unit.get("kids") or []):
-            return unit
-    return None
-
-
-def validate_db(db: dict[str, Any]) -> tuple[list[str], list[str]]:
-    """Return (errors, warnings)."""
-    errors: list[str] = []
-    warnings: list[str] = []
-    seen_ids: set[str] = set()
-
-    for unit in db.get("people", []):
-        uid = unit.get("id")
-        if not uid:
-            errors.append("Found a unit without an 'id'.")
-            continue
-        if uid in seen_ids:
-            errors.append(f"Duplicate ID '{uid}'.")
-        seen_ids.add(uid)
-        if not unit.get("name"):
-            warnings.append(f"Unit '{uid}' has an empty name.")
-        if "gender" in unit and unit["gender"] not in {"Male", "Female"}:
-            errors.append(f"Invalid gender '{unit['gender']}' on '{uid}'.")
-        spouse = unit.get("spouse")
-        if spouse is not None:
-            if not isinstance(spouse, dict) or not spouse.get("id"):
-                errors.append(f"Malformed spouse object on '{uid}'.")
-            else:
-                sid = spouse["id"]
-                if sid in seen_ids:
-                    errors.append(f"Duplicate ID '{sid}'.")
-                seen_ids.add(sid)
-                if not spouse.get("name"):
-                    warnings.append(f"Spouse '{sid}' on '{uid}' has an empty name.")
-
-    by_person, by_unit, unit_id_of = index_db(db)
-
-    for unit in db.get("people", []):
-        uid = unit["id"]
-        if unit.get("parent"):
-            if unit["parent"] not in seen_ids:
-                errors.append(f"Dangling parent '{unit['parent']}' on '{uid}'.")
-            else:
-                p_uid = unit_id_of[unit["parent"]]
-                if p_uid == uid:
-                    errors.append(f"Self-parent link on '{uid}'.")
-                elif uid not in (by_unit[p_uid].get("kids") or []):
-                    warnings.append(f"Asymmetric link: '{uid}' has parent '{p_uid}', missing from '{p_uid}'.kids.")
-        spouse = unit.get("spouse")
-        if isinstance(spouse, dict) and spouse.get("parent"):
-            sid = spouse["id"]
-            if spouse["parent"] not in seen_ids:
-                errors.append(f"Dangling parent '{spouse['parent']}' on spouse '{sid}'.")
-            else:
-                p_uid = unit_id_of[spouse["parent"]]
-                if p_uid == uid:
-                    errors.append(f"Self-parent link on spouse '{sid}'.")
-                elif sid not in (by_unit[p_uid].get("kids") or []):
-                    warnings.append(f"Asymmetric link: spouse '{sid}' has parent '{p_uid}', missing from '{p_uid}'.kids.")
-        for kid_id in unit.get("kids") or []:
-            if kid_id not in seen_ids:
-                errors.append(f"Dangling kid '{kid_id}' on '{uid}'.")
-            else:
-                k_ref = by_person[kid_id]
-                if not k_ref.person.get("parent"):
-                    warnings.append(f"Asymmetric link: '{uid}'.kids includes '{kid_id}', but '{kid_id}'.parent is missing.")
-
-    for b in db.get("branches", []):
-        rid = b.get("rootId")
-        if rid not in by_unit:
-            warnings.append(f"Branch entry references unknown rootId '{rid}'.")
-
-    for child_id, pref in (db.get("primaryParents") or {}).items():
-        if child_id not in by_unit:
-            warnings.append(f"primaryParents key '{child_id}' is not a unit ID.")
-        if pref not in by_unit:
-            warnings.append(f"primaryParents value '{pref}' for '{child_id}' is not a unit ID.")
-
-    # Detect directed cycles in parent -> child unit graph.
-    _, child_units, _ = build_unit_edges(db)
-    color: dict[str, int] = {uid: 0 for uid in by_unit}
-
-    def has_cycle(u: str) -> bool:
-        color[u] = 1
-        for v in child_units.get(u, []):
-            if color[v] == 1:
-                errors.append(f"Cycle detected involving '{u}' -> '{v}'.")
-                return True
-            if color[v] == 0 and has_cycle(v):
-                return True
-        color[u] = 2
-        return False
-
-    for uid in by_unit:
-        if color[uid] == 0:
-            has_cycle(uid)
-
-    return errors, warnings
-
-
-# ---------------------------------------------------------------------------
-# Shortest Path (mirrors scripts/graph.js)
-# ---------------------------------------------------------------------------
-
-
-def find_shortest_path(db: dict[str, Any], from_id: str, to_id: str) -> list[dict[str, str | None]] | None:
-    by_person, _, _ = index_db(db)
-    if from_id not in by_person or to_id not in by_person:
-        return None
-    if from_id == to_id:
-        return [{"id": from_id, "name": by_person[from_id].person.get("name"), "relation": None}]
-
-    adj: dict[str, list[tuple[str, str]]] = {pid: [] for pid in by_person}
-
-    def push(a: str, b: str, rel: str) -> None:
-        if a == b or a not in adj or b not in adj:
-            return
-        if not any(nb == b for nb, _ in adj[a]):
-            adj[a].append((b, rel))
-
-    parent_units, child_units, edge_children = build_unit_edges(db)
-    for unit in db.get("people", []):
-        uid = unit["id"]
-        uref = by_person[uid]
-        spouse = unit.get("spouse")
-        if isinstance(spouse, dict) and spouse.get("id") in by_person:
-            sref = by_person[spouse["id"]]
-            push(uid, sref.person["id"], "HUSBAND" if sref.gender == "Male" else "WIFE")
-            push(sref.person["id"], uid, "HUSBAND" if uref.gender == "Male" else "WIFE")
-        kid_ids = set(unit.get("kids") or [])
-        for cuid in child_units.get(uid, []):
-            for cid in edge_children.get((uid, cuid), []):
-                kid_ids.add(cid)
-        for kid_id in kid_ids:
-            kref = by_person.get(kid_id)
-            if not kref:
-                continue
-            kid_rel = "SON" if kref.gender == "Male" else "DAUGHTER"
-            p1_rel = "FATHER" if uref.gender == "Male" else "MOTHER"
-            push(uid, kid_id, kid_rel)
-            push(kid_id, uid, p1_rel)
-            if isinstance(spouse, dict) and spouse.get("id") in by_person:
-                sref = by_person[spouse["id"]]
-                p2_rel = "FATHER" if sref.gender == "Male" else "MOTHER"
-                push(sref.person["id"], kid_id, kid_rel)
-                push(kid_id, sref.person["id"], p2_rel)
-
-    prev: dict[str, tuple[str, str] | None] = {from_id: None}
-    q = deque([from_id])
-    found = False
-    while q and not found:
+    q: collections.deque[str] = collections.deque([origin])
+    prev: dict[str, tuple[str | None, str]] = {origin: (None, "ORIGIN")}
+    while q:
         cur = q.popleft()
-        for nb, rel in adj[cur]:
-            if nb in prev:
-                continue
-            prev[nb] = (cur, rel)
-            if nb == to_id:
-                found = True
-                break
-            q.append(nb)
-
-    if not found:
-        return None
-    hops: list[dict[str, str | None]] = []
-    cur: str | None = to_id
-    while cur is not None:
-        step = prev[cur]
-        hops.append({"id": cur, "name": by_person[cur].person.get("name"), "relation": step[1] if step else None})
-        cur = step[0] if step else None
-    hops.reverse()
-    return hops
-
-
-# ---------------------------------------------------------------------------
-# Backup & Atomic Save
-# ---------------------------------------------------------------------------
-
-
-def load_db(explicit_db: str | None) -> tuple[Path, Path, dict[str, Any]]:
-    db_dir, data_path = resolve_db_paths(explicit_db)
-    text = data_path.read_text(encoding="utf-8")
-    return db_dir, data_path, parse_data_js(text)
-
-
-def backup_file(db_dir: Path, data_path: Path) -> Path:
-    backup_dir = db_dir / "backups"
-    backup_dir.mkdir(parents=True, exist_ok=True)
-    stamp = dt.datetime.now().strftime("%Y%m%d-%H%M%S-%f")
-    dest = backup_dir / f"data-{stamp}.js"
-    shutil.copy2(data_path, dest)
-    # Trim oldest backups beyond MAX_BACKUPS
-    backups = sorted(backup_dir.glob("data-*.js"))
-    for old in backups[:-MAX_BACKUPS]:
-        old.unlink(missing_ok=True)
-    return dest
-
-
-def save_db(db_dir: Path, data_path: Path, db: dict[str, Any], dry_run: bool = False) -> Path | None:
-    errors, _ = validate_db(db)
-    if errors:
-        raise CliError("Refusing to save invalid database:\n  - " + "\n  - ".join(errors))
-    content = serialize_data_js(db)
-    # Round-trip sanity check before touching disk.
-    parse_data_js(content)
-    if dry_run:
-        return None
-    bpath = backup_file(db_dir, data_path)
-    fd, tmp_name = tempfile.mkstemp(prefix=".data-", suffix=".js.tmp", dir=str(data_path.parent))
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as fh:
-            fh.write(content)
-            fh.flush()
-            os.fsync(fh.fileno())
-        os.replace(tmp_name, data_path)
-    except Exception:
-        Path(tmp_name).unlink(missing_ok=True)
-        raise
-    return bpath
-
-
-# ---------------------------------------------------------------------------
-# Core Mutation Primitives (reusable across commands)
-# ---------------------------------------------------------------------------
-
-
-def ensure_kids_list(unit: dict[str, Any]) -> list[str]:
-    if not isinstance(unit.get("kids"), list):
-        unit["kids"] = []
-    return unit["kids"]
-
-
-def insert_kid_id(unit: dict[str, Any], kid_id: str, position: str = "end") -> None:
-    kids = ensure_kids_list(unit)
-    if kid_id in kids:
-        return
-    if position == "end":
-        kids.append(kid_id)
-    elif position == "start":
-        kids.insert(0, kid_id)
-    elif position.startswith("before:"):
-        ref_id = position[7:]
-        if ref_id in kids:
-            kids.insert(kids.index(ref_id), kid_id)
-        else:
-            kids.append(kid_id)
-    elif position.startswith("after:"):
-        ref_id = position[6:]
-        if ref_id in kids:
-            kids.insert(kids.index(ref_id) + 1, kid_id)
-        else:
-            kids.append(kid_id)
-    elif position.isdigit():
-        idx = max(0, min(len(kids), int(position)))
-        kids.insert(idx, kid_id)
-    else:
-        raise CliError(f"Invalid position '{position}'. Use start, end, before:<id>, after:<id>, or index.")
-
-
-def create_person_unit(
-    db: dict[str, Any],
-    name: str,
-    gender: str,
-    parent_unit_id: str | None = None,
-    nickname: str | None = None,
-    life: str | None = None,
-    late: bool = False,
-    spouse_name: str | None = None,
-) -> dict[str, Any]:
-    pid = unique_id(db, name)
-    unit: dict[str, Any] = {"id": pid, "name": name.strip()}
-    if nickname:
-        unit["nickname"] = nickname.strip()
-    if gender != "Male":
-        unit["gender"] = gender
-    if parent_unit_id:
-        unit["parent"] = parent_unit_id
-    if life:
-        unit["life"] = life.strip()
-    if late:
-        unit["late"] = True
-    db["people"].append(unit)
-    if spouse_name:
-        sid = unique_id(db, spouse_name)
-        unit["spouse"] = {"id": sid, "name": spouse_name.strip()}
-    return unit
-
-
-def add_child_impl(
-    db: dict[str, Any],
-    parent_ref: PersonRef,
-    name: str,
-    gender: str,
-    nickname: str | None = None,
-    life: str | None = None,
-    late: bool = False,
-    position: str = "end",
-    spouse_name: str | None = None,
-) -> tuple[dict[str, Any], list[str]]:
-    parent_unit = parent_ref.unit
-    child_unit = create_person_unit(
-        db,
-        name=name,
-        gender=gender,
-        parent_unit_id=parent_unit["id"],
-        nickname=nickname,
-        life=life,
-        late=late,
-        spouse_name=spouse_name,
-    )
-    insert_kid_id(parent_unit, child_unit["id"], position=position)
-    branch_notes = sync_branch_labels(db)
-    return child_unit, branch_notes
-
-
-def create_virtual_parents_for(db: dict[str, Any], ref: PersonRef) -> tuple[dict[str, Any], list[str]]:
-    """Create a virtual unnamed couple unit above `ref` (which has no parents yet)."""
-    father_id = unique_id(db, f"unknown_{ref.person['id']}", fallback="unknown")
-    # Make sure spouse id is distinct after adding father unit
-    virtual_unit: dict[str, Any] = {
-        "id": father_id,
-        "name": "Unknown",
-        "kids": [ref.person["id"]],
-    }
-    db["people"].append(virtual_unit)
-    mother_id = unique_id(db, f"unknown_mother_{ref.person['id']}", fallback="unknownmother")
-    virtual_unit["spouse"] = {"id": mother_id, "name": "Unknown"}
-
-    ref.person["parent"] = father_id
-
-    # If `ref` was a root with a branch entry, migrate branch slot to virtual_unit.
-    if not ref.is_spouse:
-        for b in db.get("branches", []):
-            if b.get("rootId") == ref.unit["id"]:
-                b["rootId"] = father_id
-                # When a real parent is added, replace the placeholder label with its surname.
-                if is_placeholder_branch_label(b.get("label")):
-                    b["label"] = infer_branch_label(db, father_id)
-                break
-
-    branch_notes = sync_branch_labels(db)
-    return virtual_unit, branch_notes
-
-
-def add_parent_impl(
-    db: dict[str, Any],
-    child_ref: PersonRef,
-    name: str,
-    role: str = "parent",
-    gender: str | None = None,
-    nickname: str | None = None,
-    life: str | None = None,
-    late: bool = False,
-) -> tuple[dict[str, Any], str, list[str]]:
-    role_low = role.strip().lower()
-    if role_low == "father":
-        desired_gender = "Male"
-    elif role_low == "mother":
-        desired_gender = "Female"
-    else:
-        desired_gender = normalize_gender(gender, default="Male") if gender else None
-
-    existing_parent_unit = get_parent_unit_of_person(db, child_ref)
-    if existing_parent_unit:
-        by_person, _, _ = index_db(db)
-        p_primary = existing_parent_unit
-        p_primary_gender = p_primary.get("gender") or "Male"
-        p_spouse = p_primary.get("spouse") if isinstance(p_primary.get("spouse"), dict) else None
-        p_spouse_gender = flip_gender(p_primary_gender) if p_spouse else None
-
-        target: dict[str, Any] | None = None
-        action_note = ""
-
-        if desired_gender is not None:
-            if p_primary_gender == desired_gender and is_placeholder_name(p_primary.get("name")):
-                target = p_primary
-                action_note = f"Replaced unnamed placeholder '{p_primary['id']}'"
-            elif p_spouse and p_spouse_gender == desired_gender and is_placeholder_name(p_spouse.get("name")):
-                target = p_spouse
-                action_note = f"Replaced unnamed placeholder '{p_spouse['id']}'"
-            elif not p_spouse and p_primary_gender != desired_gender:
-                sid = unique_id(db, name)
-                p_spouse = {"id": sid, "name": name.strip()}
-                if nickname:
-                    p_spouse["nickname"] = nickname.strip()
-                if life:
-                    p_spouse["life"] = life.strip()
-                if late:
-                    p_spouse["late"] = True
-                p_primary["spouse"] = p_spouse
-                branch_notes = sync_branch_labels(db)
-                return p_spouse, f"Added {desired_gender.lower()} spouse to parent unit '{p_primary['id']}'", branch_notes
-            elif p_primary_gender == desired_gender:
-                raise CliError(
-                    f"'{child_ref.person.get('name')}' already has a {desired_gender.lower()} parent: "
-                    f"{p_primary.get('name')} ({p_primary['id']}). Use 'update' to rename them."
-                )
-            elif p_spouse and p_spouse_gender == desired_gender:
-                raise CliError(
-                    f"'{child_ref.person.get('name')}' already has a {desired_gender.lower()} parent: "
-                    f"{p_spouse.get('name')} ({p_spouse['id']}). Use 'update' to rename them."
-                )
-        else:
-            if is_placeholder_name(p_primary.get("name")):
-                target = p_primary
-                action_note = f"Replaced unnamed placeholder '{p_primary['id']}'"
-            elif p_spouse and is_placeholder_name(p_spouse.get("name")):
-                target = p_spouse
-                action_note = f"Replaced unnamed placeholder '{p_spouse['id']}'"
-            elif not p_spouse:
-                sid = unique_id(db, name)
-                p_spouse = {"id": sid, "name": name.strip()}
-                if nickname:
-                    p_spouse["nickname"] = nickname.strip()
-                if life:
-                    p_spouse["life"] = life.strip()
-                if late:
-                    p_spouse["late"] = True
-                p_primary["spouse"] = p_spouse
-                branch_notes = sync_branch_labels(db)
-                return p_spouse, f"Added spouse to parent unit '{p_primary['id']}'", branch_notes
-            else:
-                raise CliError(
-                    f"'{child_ref.person.get('name')}' already has both parents: "
-                    f"{p_primary.get('name')} & {p_spouse.get('name')}."
-                )
-
-        assert target is not None
-        target["name"] = name.strip()
-        if nickname:
-            target["nickname"] = nickname.strip()
-        if life:
-            target["life"] = life.strip()
-        if late:
-            target["late"] = True
-        branch_notes = sync_branch_labels(db)
-        return target, action_note, branch_notes
-
-    # No parent unit yet: create one above child_ref.
-    g = desired_gender or "Male"
-    if g == "Female":
-        # Convention: keep father as unit primary (Male), mother as spouse so couple card order stays consistent.
-        father_id = unique_id(db, f"unknown_{child_ref.person['id']}", fallback="unknown")
-        parent_unit: dict[str, Any] = {
-            "id": father_id,
-            "name": "Unknown",
-            "kids": [child_ref.person["id"]],
-        }
-        db["people"].append(parent_unit)
-        mother_id = unique_id(db, name)
-        mother: dict[str, Any] = {"id": mother_id, "name": name.strip()}
-        if nickname:
-            mother["nickname"] = nickname.strip()
-        if life:
-            mother["life"] = life.strip()
-        if late:
-            mother["late"] = True
-        parent_unit["spouse"] = mother
-        child_ref.person["parent"] = father_id
-        if not child_ref.is_spouse:
-            for b in db.get("branches", []):
-                if b.get("rootId") == child_ref.unit["id"]:
-                    b["rootId"] = father_id
-                    break
-        branch_notes = sync_branch_labels(db)
-        return mother, f"Created parent unit '{father_id}' with unnamed father and mother '{name}'", branch_notes
-
-    parent_unit = create_person_unit(
-        db,
-        name=name,
-        gender="Male",
-        nickname=nickname,
-        life=life,
-        late=late,
-    )
-    parent_unit["kids"] = [child_ref.person["id"]]
-    child_ref.person["parent"] = parent_unit["id"]
-    if not child_ref.is_spouse:
-        for b in db.get("branches", []):
-            if b.get("rootId") == child_ref.unit["id"]:
-                b["rootId"] = parent_unit["id"]
-                break
-    branch_notes = sync_branch_labels(db)
-    return parent_unit, f"Created parent unit '{parent_unit['id']}' above '{child_ref.person['id']}'", branch_notes
-
-
-def add_sibling_impl(
-    db: dict[str, Any],
-    ref: PersonRef,
-    name: str,
-    gender: str,
-    nickname: str | None = None,
-    life: str | None = None,
-    late: bool = False,
-    position: str = "end",
-    spouse_name: str | None = None,
-) -> tuple[dict[str, Any], bool, dict[str, Any], list[str]]:
-    """Add a sibling to `ref`, creating virtual unnamed parents if `ref` has none."""
-    parent_unit = get_parent_unit_of_person(db, ref)
-    created_virtual = False
-    branch_notes: list[str] = []
-    if parent_unit is None:
-        parent_unit, notes = create_virtual_parents_for(db, ref)
-        branch_notes.extend(notes)
-        created_virtual = True
-
-    if position == "elder":
-        pos = f"before:{ref.person['id']}"
-    elif position == "younger":
-        pos = f"after:{ref.person['id']}"
-    else:
-        pos = position
-
-    sib_unit = create_person_unit(
-        db,
-        name=name,
-        gender=gender,
-        parent_unit_id=parent_unit["id"],
-        nickname=nickname,
-        life=life,
-        late=late,
-        spouse_name=spouse_name,
-    )
-    insert_kid_id(parent_unit, sib_unit["id"], position=pos)
-    branch_notes.extend(sync_branch_labels(db))
-    return sib_unit, created_virtual, parent_unit, branch_notes
-
-
-def format_kids_sequence(db: dict[str, Any], parent_unit: dict[str, Any]) -> str:
-    by_person, _, _ = index_db(db)
-    items = []
-    for kid_id in parent_unit.get("kids") or []:
-        kref = by_person.get(kid_id)
-        if kref:
-            items.append(f"{kref.person.get('name')} ({kid_id})")
-        else:
-            items.append(kid_id)
-    return " -> ".join(items) if items else "(none)"
-
-
-def emit(args: argparse.Namespace, message: str, payload: dict[str, Any] | None = None) -> None:
-    if args.json:
-        out = {"ok": True, "message": message}
-        if payload:
-            out.update(payload)
-        print(json.dumps(out, indent=2, ensure_ascii=False))
-    else:
-        print(message)
+        if cur == target:
+            break
+        for nxt, rel in adj.get(cur, ()):
+            if nxt not in prev:
+                prev[nxt] = (cur, rel)
+                q.append(nxt)
+    if target not in prev:
+        return []
+    path: list[tuple[str, str]] = []
+    node: str | None = target
+    while node is not None:
+        parent, rel = prev[node]
+        path.append((node, rel))
+        node = parent
+    path.reverse()
+    return path
 
 
 def image_width(path: Path) -> int:
     try:
-        result = subprocess.run(
+        out = subprocess.check_output(
             ["sips", "-g", "pixelWidth", str(path)],
-            capture_output=True,
+            stderr=subprocess.DEVNULL,
             text=True,
-            check=False,
         )
-    except OSError as exc:
-        raise CliError(f"Could not run macOS 'sips' to inspect '{path.name}': {exc}") from exc
-    if result.returncode:
-        detail = result.stderr.strip() or result.stdout.strip()
-        raise CliError(f"Could not read image width for '{path.name}': {detail}")
-    match = re.search(r"pixelWidth:\s*(\d+)", result.stdout)
-    if not match:
-        raise CliError(f"Could not determine image width for '{path.name}'.")
-    return int(match.group(1))
+    except Exception as exc:
+        raise CliError(f"Could not read width of '{path.name}' via sips: {exc}") from exc
+    for line in out.splitlines():
+        if "pixelWidth:" in line:
+            try:
+                return int(line.split(":", 1)[1].strip())
+            except ValueError:
+                pass
+    raise CliError(f"Could not parse pixelWidth for '{path.name}'.")
 
 
 def resized_photo_temp(source: Path, max_width: int) -> Path:
-    fd, temp_name = tempfile.mkstemp(prefix=f".{source.stem}.", suffix=".jpg", dir=source.parent)
+    fd, tmp_name = tempfile.mkstemp(prefix=".resize-", suffix=".jpg", dir=str(source.parent))
     os.close(fd)
-    temp_path = Path(temp_name)
-    keep_temp = False
+    tmp_path = Path(tmp_name)
     try:
-        try:
-            result = subprocess.run(
-                [
-                    "sips", "-s", "format", "jpeg",
-                    "--resampleWidth", str(max_width),
-                    str(source), "--out", str(temp_path),
-                ],
-                capture_output=True,
-                text=True,
-                check=False,
-            )
-        except OSError as exc:
-            raise CliError(f"Could not run macOS 'sips' to resize '{source.name}': {exc}") from exc
-        if result.returncode:
-            detail = result.stderr.strip() or result.stdout.strip()
-            raise CliError(f"Could not resize '{source.name}': {detail}")
-        if image_width(temp_path) > max_width:
-            raise CliError(f"Resized photo '{source.name}' still exceeds {max_width}px wide.")
-        keep_temp = True
-        return temp_path
-    finally:
-        if not keep_temp:
-            temp_path.unlink(missing_ok=True)
+        shutil.copy2(source, tmp_path)
+        subprocess.run(
+            ["sips", "--resampleWidth", str(max_width), str(tmp_path)],
+            check=True,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        return tmp_path
+    except Exception as exc:
+        tmp_path.unlink(missing_ok=True)
+        raise CliError(f"Could not resize '{source.name}' via sips: {exc}") from exc
 
 
 # ---------------------------------------------------------------------------
-# Command Handlers
+# Query & Integrity Commands
 # ---------------------------------------------------------------------------
 
 
 def cmd_find(args: argparse.Namespace) -> None:
     _, _, db = load_db(args.db)
-    by_person, _, _ = index_db(db)
-    q = args.query.strip().lower()
-    matches = [
-        r for r in by_person.values()
-        if q in r.person["id"].lower()
-        or q in (r.person.get("name") or "").lower()
-        or q in (r.person.get("nickname") or "").lower()
-    ]
+    matches = find_matches(db, args.query)
     if not matches:
         emit(args, f"No matches for '{args.query}'.", {"matches": []})
         return
-    lines = [f"Found {len(matches)} match(es) for '{args.query}':"]
-    for m in matches:
-        lines.append(f"  - {describe_ref(m, by_person)}")
-    emit(args, "\n".join(lines), {"matches": [m.person["id"] for m in matches]})
+    lines = [f"Found {len(matches)} match(es):"]
+    for pid in matches:
+        lines.append("  - " + describe_person_line(db, pid))
+    emit(args, "\n".join(lines), {"matches": matches})
 
 
 def cmd_show(args: argparse.Namespace) -> None:
     _, _, db = load_db(args.db)
-    by_person, _, _ = index_db(db)
-    ref = resolve_person(db, args.person)
-    p = ref.person
-    parent_unit = get_parent_unit_of_person(db, ref)
-    spouse_obj = ref.unit.get("spouse") if not ref.is_spouse else ref.unit
-    siblings = [kid for kid in (parent_unit.get("kids") or [])] if parent_unit else []
-    kids = ref.unit.get("kids") or []
-
+    pid = resolve_person(db, args.person)
+    p = db["people"][pid]
+    pm_id = get_parent_marriage_id(db, pid)
     lines = [
-        f"Name:     {p.get('name')}" + (f" (Late)" if p.get("late") else ""),
-        f"ID:       {p['id']}",
-        f"Gender:   {ref.gender}",
+        f"ID: {pid}",
+        f"Name: {p.get('name') or '(unnamed)'}",
+        f"Nickname: {p.get('nickname') or '(none)'}",
+        f"Gender: {p.get('gender')}",
+        f"Birth Year: {p.get('birthYear') or '(none)'}",
+        f"Deceased: {'yes' if p.get('deceased') else 'no'}"
+        + (f" ({p['deathYear']})" if p.get("deathYear") else ""),
+        f"Note: {p.get('note') or '(none)'}",
     ]
-    if p.get("nickname"):
-        lines.append(f"Nickname: {p['nickname']}")
-    if p.get("life"):
-        lines.append(f"Life:     {p['life']}")
-    if spouse_obj:
-        lines.append(f"Spouse:   {spouse_obj.get('name')} ({spouse_obj['id']})")
-    if parent_unit:
-        ps = parent_unit.get("name", "")
-        if isinstance(parent_unit.get("spouse"), dict):
-            ps += f" & {parent_unit['spouse'].get('name', '')}"
-        lines.append(f"Parents:  {ps} (unit: {parent_unit['id']})")
-        lines.append(f"Siblings: {format_kids_sequence(db, parent_unit)}")
-    else:
-        lines.append("Parents:  (none / root)")
-    if kids:
-        lines.append(f"Children: {format_kids_sequence(db, ref.unit)}")
-    else:
-        lines.append("Children: (none)")
+    if pid in db.get("daughterStatus", {}):
+        lines.append(f"Daughter Status Badge: {db['daughterStatus'][pid]}")
 
-    emit(
-        args,
-        "\n".join(lines),
-        {
-            "id": p["id"],
-            "person": p,
-            "gender": ref.gender,
-            "parentUnitId": parent_unit["id"] if parent_unit else None,
-            "siblings": siblings,
-            "kids": list(kids),
-        },
-    )
+    if pm_id:
+        pm = db["marriages"][pm_id]
+        lines.append(
+            f"Parents ({pm_id}): {display_name(db['people'].get(pm['husbandId']), pm['husbandId'])} & "
+            f"{display_name(db['people'].get(pm['wifeId']), pm['wifeId'])}"
+        )
+        sibs = [cid for cid in pm.get("children", []) if cid != pid]
+        if sibs:
+            lines.append("Siblings: " + ", ".join(f"{short_name(db['people'][c], c)} ({c})" for c in sibs))
+    else:
+        lines.append("Parents: (none)")
+
+    spouses = get_spouses(db, pid)
+    if spouses:
+        for mid, sid in spouses:
+            m = db["marriages"][mid]
+            extra = []
+            if m.get("year"):
+                extra.append(f"m. {m['year']}")
+            if m.get("placeholderStatus"):
+                extra.append(f"badge: {m['placeholderStatus']}")
+            extra_txt = f" [{', '.join(extra)}]" if extra else ""
+            lines.append(f"Marriage ({mid}): spouse {display_name(db['people'].get(sid), sid)}{extra_txt}")
+            lines.append("  Children: " + format_kids_sequence(db, m.get("children", [])))
+    else:
+        lines.append("Marriages: (none)")
+
+    emit(args, "\n".join(lines), {"person": p, "parentMarriageId": pm_id, "marriages": [mid for mid, _ in spouses]})
 
 
 def cmd_kids(args: argparse.Namespace) -> None:
     _, _, db = load_db(args.db)
-    ref = resolve_person(db, args.parent)
-    seq = format_kids_sequence(db, ref.unit)
-    emit(args, f"Children of {ref.unit.get('name')} ({ref.unit['id']}): {seq}", {"kids": list(ref.unit.get("kids") or [])})
+    pid = resolve_person(db, args.parent, "parent")
+    mids = get_ordered_marriages(db, pid)
+    if not mids:
+        emit(args, f"{display_name(db['people'][pid], pid)} has no marriages/children.", {"kids": []})
+        return
+    if args.marriage:
+        if args.marriage not in mids:
+            raise CliError(f"Marriage '{args.marriage}' does not belong to '{pid}'.")
+        mids = [args.marriage]
+    lines: list[str] = []
+    all_kids: dict[str, list[str]] = {}
+    for mid in mids:
+        m = db["marriages"][mid]
+        sid = m["wifeId"] if db["people"][pid]["gender"] == "M" else m["husbandId"]
+        kids = list(m.get("children", []))
+        all_kids[mid] = kids
+        lines.append(f"{display_name(db['people'][pid], pid)} & {display_name(db['people'].get(sid), sid)} [{mid}]:")
+        lines.append("  " + format_kids_sequence(db, kids))
+    emit(args, "\n".join(lines), {"marriages": all_kids})
 
 
 def cmd_siblings(args: argparse.Namespace) -> None:
     _, _, db = load_db(args.db)
-    ref = resolve_person(db, args.person)
-    parent_unit = get_parent_unit_of_person(db, ref)
-    if not parent_unit:
-        emit(args, f"{ref.person.get('name')} has no recorded parents/siblings yet.", {"siblings": []})
+    pid = resolve_person(db, args.person)
+    pm_id = get_parent_marriage_id(db, pid)
+    if not pm_id:
+        emit(args, f"{display_name(db['people'][pid], pid)} has no recorded parents/siblings.", {"siblings": []})
         return
-    seq = format_kids_sequence(db, parent_unit)
-    emit(args, f"Siblings (under {parent_unit['id']}): {seq}", {"parentUnitId": parent_unit["id"], "siblings": list(parent_unit.get("kids") or [])})
+    kids = list(db["marriages"][pm_id].get("children", []))
+    emit(
+        args,
+        f"Birth order in {pm_id}: {format_kids_sequence(db, kids)}",
+        {"parentMarriageId": pm_id, "children": kids},
+    )
 
 
 def cmd_path(args: argparse.Namespace) -> None:
     _, _, db = load_db(args.db)
-    r1 = resolve_person(db, args.origin)
-    r2 = resolve_person(db, args.target)
-    hops = find_shortest_path(db, r1.person["id"], r2.person["id"])
-    if not hops:
-        emit(args, f"No connection found between {r1.person.get('name')} and {r2.person.get('name')}.", {"hops": []})
+    a = resolve_person(db, args.origin, "origin")
+    b = resolve_person(db, args.target, "target")
+    route = find_shortest_path(db, a, b)
+    if not route:
+        emit(args, f"No connection found between {display_name(db['people'][a], a)} and {display_name(db['people'][b], b)}.", {"steps": 0, "path": []})
         return
-    if len(hops) == 1:
-        emit(args, f"Same person: {r1.person.get('name')} ({r1.person['id']})", {"hops": hops, "steps": 0})
-        return
-    parts = [f"{hops[0]['name']}"]
-    for h in hops[1:]:
-        parts.append(f"--[{h['relation']}]--> {h['name']}")
-    emit(args, f"{len(hops) - 1} step(s): " + " ".join(parts), {"hops": hops, "steps": len(hops) - 1})
+    steps = len(route) - 1
+    lines = [f"Shortest path ({steps} step(s)):"]
+    for i, (pid, rel) in enumerate(route):
+        prefix = "  " if i == 0 else f"  --[{rel}]--> "
+        lines.append(f"{prefix}{display_name(db['people'][pid], pid)} ({pid})")
+    emit(
+        args,
+        "\n".join(lines),
+        {"steps": steps, "path": [{"id": pid, "relation": rel} for pid, rel in route]},
+    )
 
 
 def cmd_branches(args: argparse.Namespace) -> None:
     _, _, db = load_db(args.db)
-    groups = group_units_by_branch(db)
-    roots = get_roots(db)
-    lines = ["Branches:"]
-    payload_branches = []
-    for rid, (label, units) in zip(roots, groups):
-        lines.append(f"  - {label} (rootId={rid}, units={len(units)})")
-        payload_branches.append({"rootId": rid, "label": label, "units": len(units)})
-    emit(args, "\n".join(lines), {"branches": payload_branches})
+    lines = [f"Branches ({len(db['branches'])}):"]
+    for br in db["branches"]:
+        rid = br.get("rootId", "")
+        gen = br.get("pinnedGen")
+        gen_txt = f" | pinnedGen={gen}" if gen is not None else ""
+        lines.append(
+            f"  - id={br.get('id')} | label=\"{br.get('label')}\" | "
+            f"root={display_name(db['people'].get(rid), rid)} ({rid}){gen_txt}"
+        )
+    emit(args, "\n".join(lines), {"branches": db["branches"]})
 
 
 def cmd_stats(args: argparse.Namespace) -> None:
-    _, _, db = load_db(args.db)
-    by_person, by_unit, _ = index_db(db)
-    late_count = sum(1 for r in by_person.values() if r.person.get("late"))
-    unknown_count = sum(1 for r in by_person.values() if is_placeholder_name(r.person.get("name")))
-    nick_count = sum(1 for r in by_person.values() if r.person.get("nickname"))
-    branches = get_roots(db)
-    stats = {
-        "units": len(by_unit),
-        "people": len(by_person),
-        "branches": len(branches),
-        "late": late_count,
-        "unknownPlaceholders": unknown_count,
-        "withNicknames": nick_count,
-    }
-    msg = (
-        f"Units: {stats['units']} | People: {stats['people']} | Branches: {stats['branches']} | "
-        f"Late: {stats['late']} | Unnamed placeholders: {stats['unknownPlaceholders']} | "
-        f"With nicknames: {stats['withNicknames']}"
+    db_dir, data_file, db = load_db(args.db)
+    people = db["people"]
+    marriages = db["marriages"]
+    males = sum(1 for p in people.values() if p.get("gender") == "M")
+    females = sum(1 for p in people.values() if p.get("gender") == "F")
+    deceased = sum(1 for p in people.values() if p.get("deceased"))
+    anon = sum(1 for p in people.values() if is_anonymous(p))
+    total_kids_links = sum(len(m.get("children", [])) for m in marriages.values())
+    img_dir = db_dir / "images"
+    photos = len(list(img_dir.glob("*.jpg"))) if img_dir.is_dir() else 0
+    lines = [
+        f"Database: {data_file} (schema v{db.get('version')})",
+        f"People: {len(people)} (M: {males}, F: {females}, deceased: {deceased}, anonymous placeholders: {anon})",
+        f"Marriages: {len(marriages)} | Child links: {total_kids_links}",
+        f"Branches: {len(db['branches'])} | Daughter status badges: {len(db.get('daughterStatus', {}))}",
+        f"Images: {photos} JPG file(s) in {img_dir}",
+    ]
+    emit(
+        args,
+        "\n".join(lines),
+        {
+            "version": db.get("version"),
+            "people": len(people),
+            "males": males,
+            "females": females,
+            "deceased": deceased,
+            "anonymous": anon,
+            "marriages": len(marriages),
+            "branches": len(db["branches"]),
+            "photos": photos,
+        },
     )
-    emit(args, msg, {"stats": stats})
 
 
 def cmd_validate(args: argparse.Namespace) -> None:
-    _, _, db = load_db(args.db)
-    errors, warnings = validate_db(db)
-    lines = []
-    if not errors and not warnings:
-        lines.append("Database is valid with 0 errors and 0 warnings.")
-    else:
-        lines.append(f"Validation finished: {len(errors)} error(s), {len(warnings)} warning(s).")
-        for e in errors:
-            lines.append(f"  ERROR: {e}")
-        for w in warnings:
-            lines.append(f"  WARN:  {w}")
-    emit(args, "\n".join(lines), {"errors": errors, "warnings": warnings})
+    _, data_file, db = load_db(args.db)
+    errors = validate_v2_db(db)
     if errors:
-        sys.exit(1)
+        raise CliError(
+            f"Validation FAILED for {data_file}:\n  - " + "\n  - ".join(errors),
+            details={"errors": errors},
+        )
+    emit(
+        args,
+        f"OK: {data_file} passed v2 validation ({len(db['people'])} people, {len(db['marriages'])} marriages, {len(db['branches'])} branches).",
+        {"valid": True, "errors": []},
+    )
+
+
+def cmd_repair(args: argparse.Namespace) -> None:
+    db_dir, data_file, db = load_db(args.db)
+    fixes: list[str] = []
+
+    # Rebuild missing husbandWifeOrder / wifeMarriageOrder entries & drop stale ones
+    for hid, mlist in list(db["husbandWifeOrder"].items()):
+        valid = []
+        seen = set()
+        for mid in mlist:
+            m = db["marriages"].get(mid)
+            if m and m.get("husbandId") == hid and mid not in seen:
+                valid.append(mid)
+                seen.add(mid)
+            else:
+                fixes.append(f"Removed invalid husbandWifeOrder[{hid}] entry '{mid}'")
+        db["husbandWifeOrder"][hid] = valid
+    for wid, mlist in list(db["wifeMarriageOrder"].items()):
+        valid = []
+        seen = set()
+        for mid in mlist:
+            m = db["marriages"].get(mid)
+            if m and m.get("wifeId") == wid and mid not in seen:
+                valid.append(mid)
+                seen.add(mid)
+            else:
+                fixes.append(f"Removed invalid wifeMarriageOrder[{wid}] entry '{mid}'")
+        db["wifeMarriageOrder"][wid] = valid
+
+    for mid, m in db["marriages"].items():
+        hid, wid = m.get("husbandId"), m.get("wifeId")
+        if hid in db["people"] and mid not in db["husbandWifeOrder"].get(hid, []):
+            db["husbandWifeOrder"].setdefault(hid, []).append(mid)
+            fixes.append(f"Added missing husbandWifeOrder[{hid}] -> '{mid}'")
+        if wid in db["people"] and mid not in db["wifeMarriageOrder"].get(wid, []):
+            db["wifeMarriageOrder"].setdefault(wid, []).append(mid)
+            fixes.append(f"Added missing wifeMarriageOrder[{wid}] -> '{mid}'")
+        # Remove dangling/duplicate child refs
+        cleaned_kids: list[str] = []
+        seen_k: set[str] = set()
+        for cid in m.get("children", []):
+            if cid not in db["people"]:
+                fixes.append(f"Removed missing child '{cid}' from marriage '{mid}'")
+                continue
+            if cid in seen_k:
+                fixes.append(f"Removed duplicate child '{cid}' from marriage '{mid}'")
+                continue
+            seen_k.add(cid)
+            cleaned_kids.append(cid)
+        m["children"] = cleaned_kids
+
+    # Clean daughterStatus
+    for pid in list(db["daughterStatus"].keys()):
+        if pid not in db["people"]:
+            del db["daughterStatus"][pid]
+            fixes.append(f"Removed dangling daughterStatus entry '{pid}'")
+        elif len(str(db["daughterStatus"][pid])) > MAX_STATUS_LEN:
+            db["daughterStatus"][pid] = str(db["daughterStatus"][pid])[:MAX_STATUS_LEN]
+            fixes.append(f"Truncated daughterStatus[{pid}] to {MAX_STATUS_LEN} chars")
+
+    # Ensure unparented root males / isolated roots have branch entries & drop stale branches
+    new_branches: list[dict[str, Any]] = []
+    seen_roots: set[str] = set()
+    for br in db["branches"]:
+        rid = br.get("rootId")
+        if rid not in db["people"]:
+            fixes.append(f"Removed branch '{br.get('id')}' with missing root '{rid}'")
+            continue
+        if rid in seen_roots:
+            fixes.append(f"Removed duplicate branch for root '{rid}'")
+            continue
+        seen_roots.add(rid)
+        new_branches.append(br)
+    db["branches"] = new_branches
+
+    for pid, p in db["people"].items():
+        if pid in seen_roots or get_parent_marriage_id(db, pid):
+            continue
+        if p["gender"] == "F" and get_ordered_marriages(db, pid):
+            continue
+        br = ensure_branch_for_root(db, pid)
+        seen_roots.add(pid)
+        fixes.append(f"Added missing branch '{br['label']}' for root '{pid}'")
+
+    if fixes:
+        save_db(db_dir, data_file, db, dry_run=args.dry_run)
+        prefix = "[dry-run] Would apply" if args.dry_run else "Applied"
+        emit(args, f"{prefix} {len(fixes)} fix(es):\n  - " + "\n  - ".join(fixes), {"fixes": fixes})
+    else:
+        save_db(db_dir, data_file, db, dry_run=True)  # validate only
+        emit(args, "No repairs needed; database is already valid.", {"fixes": []})
+
+
+# ---------------------------------------------------------------------------
+# Backups & Restore
+# ---------------------------------------------------------------------------
 
 
 def cmd_backups(args: argparse.Namespace) -> None:
-    db_dir, _ = resolve_db_paths(args.db)
+    db_dir, _, _ = load_db(args.db)
     bdir = db_dir / "backups"
     files = sorted(bdir.glob("data-*.js"), reverse=True) if bdir.is_dir() else []
     if not files:
-        emit(args, "No backups found yet.", {"backups": []})
+        emit(args, "No backups found.", {"backups": []})
         return
-    lines = [f"Backups ({len(files)}):"]
+    lines = [f"Backups in {bdir} ({len(files)}):"]
     for f in files:
         lines.append(f"  - {f.name}")
     emit(args, "\n".join(lines), {"backups": [f.name for f in files]})
 
 
 def cmd_restore(args: argparse.Namespace) -> None:
-    db_dir, data_path = resolve_db_paths(args.db)
+    db_dir, data_file, _ = load_db(args.db)
     bdir = db_dir / "backups"
-    files = sorted(bdir.glob("data-*.js")) if bdir.is_dir() else []
+    files = sorted(bdir.glob("data-*.js"), reverse=True) if bdir.is_dir() else []
     if not files:
-        raise CliError("No backups available to restore.")
+        raise CliError(f"No backups found in '{bdir}'.")
     if args.backup:
-        target = bdir / args.backup
-        if not target.is_file():
-            raise CliError(f"Backup '{args.backup}' not found.")
+        src = bdir / args.backup
+        if not src.is_file():
+            raise CliError(f"Backup '{args.backup}' not found in '{bdir}'.")
     else:
-        target = files[-1]
+        src = files[0]
     if args.dry_run:
-        emit(args, f"[dry-run] Would restore {target.name} -> data.js", {"backup": target.name})
+        emit(args, f"[dry-run] Would restore '{src.name}' -> '{data_file}'.", {"backup": src.name})
         return
-    backup_file(db_dir, data_path)
-    shutil.copy2(target, data_path)
-    emit(args, f"Restored {target.name} to data.js.", {"backup": target.name})
+    atomic_write_bytes(data_file, src.read_bytes())
+    emit(args, f"Restored '{src.name}' -> '{data_file}'.", {"restored": src.name})
+
+
+# ---------------------------------------------------------------------------
+# Add Relative Commands
+# ---------------------------------------------------------------------------
 
 
 def cmd_add_child(args: argparse.Namespace) -> None:
-    db_dir, data_path, db = load_db(args.db)
-    parent_ref = resolve_person(db, args.parent)
-    gender = normalize_gender(args.gender)
-    child, bnotes = add_child_impl(
-        db,
-        parent_ref,
-        name=args.name,
-        gender=gender,
-        nickname=args.nickname,
-        life=args.life,
-        late=args.late,
-        position=args.position,
-        spouse_name=args.spouse_name,
+    db_dir, data_file, db = load_db(args.db)
+    parent_id = resolve_person(db, args.parent, "parent")
+    gender = parse_gender(args.gender)
+    name = clean_name_input(args.name)
+    deceased, death_year, note = apply_life_args(args)
+    mid, anon_spouse = ensure_parent_marriage(
+        db, parent_id, explicit_marriage_id=args.marriage, spouse_name=args.spouse_name or ""
     )
-    save_db(db_dir, data_path, db, dry_run=args.dry_run)
-    prefix = "[dry-run] " if args.dry_run else ""
-    lines = [
-        f"{prefix}Added {gender} child '{child['name']}' (id={child['id']}) to {parent_ref.unit.get('name')} ({parent_ref.unit['id']}).",
-        f"Children now: {format_kids_sequence(db, parent_ref.unit)}",
-    ] + bnotes
-    emit(args, "\n".join(lines), {"addedId": child["id"], "branchUpdates": bnotes})
+    cid = generate_person_id(db, name)
+    db["people"][cid] = make_person(
+        cid,
+        name,
+        gender,
+        nickname=args.nickname or "",
+        birth_year=args.birth_year or "",
+        death_year=death_year,
+        deceased=deceased,
+        note=note,
+    )
+    insert_child(db, mid, cid, args.position)
+    save_db(db_dir, data_file, db, dry_run=args.dry_run)
+    extra = f" (created anonymous spouse '{anon_spouse}')" if anon_spouse else ""
+    prefix = "[dry-run] Would add" if args.dry_run else "Added"
+    emit(
+        args,
+        f"{prefix} {display_name(db['people'][cid], cid)} [id={cid}, {gender}] to marriage {mid}{extra}.",
+        {"id": cid, "marriageId": mid, "anonSpouseId": anon_spouse},
+    )
 
 
 def cmd_add_children(args: argparse.Namespace) -> None:
-    db_dir, data_path, db = load_db(args.db)
-    parent_ref = resolve_person(db, args.parent)
-    names = parse_list_arg(args.names)
+    db_dir, data_file, db = load_db(args.db)
+    parent_id = resolve_person(db, args.parent, "parent")
+    names = parse_ordered_tokens(args.names)
     if not names:
-        raise CliError("--names must list at least one child.")
-    boys = {n.lower() for n in parse_list_arg(args.boys)}
-    girls = {n.lower() for n in parse_list_arg(args.girls)}
+        raise CliError("No child names provided in --names.")
+    boys = {n.lower() for n in parse_ordered_tokens(args.boys or "")}
+    girls = {n.lower() for n in parse_ordered_tokens(args.girls or "")}
     overlap = boys & girls
     if overlap:
-        raise CliError(f"Name(s) listed in both --boys and --girls: {', '.join(sorted(overlap))}")
+        raise CliError(f"Names listed in both --boys and --girls: {', '.join(sorted(overlap))}")
 
-    # Infer default gender for unlisted children:
-    # - only --boys given -> rest are Female
-    # - only --girls given -> rest are Male
-    # - explicit --default-gender overrides
     if args.default_gender:
-        rest_gender = normalize_gender(args.default_gender)
+        default_g = parse_gender(args.default_gender)
     elif boys and not girls:
-        rest_gender = "Female"
+        default_g = "F"
     elif girls and not boys:
-        rest_gender = "Male"
+        default_g = "M"
     else:
-        raise CliError(
-            "Cannot infer gender for unlisted children. Pass --boys \"...\", --girls \"...\", or --default-gender male|female."
-        )
+        raise CliError("Pass --boys, --girls, or --default-gender so every child's gender is unambiguous.")
 
+    mid, anon_spouse = ensure_parent_marriage(
+        db, parent_id, explicit_marriage_id=args.marriage, spouse_name=args.spouse_name or ""
+    )
     added: list[dict[str, str]] = []
-    branch_notes: list[str] = []
-    for name in names:
-        low = name.lower()
-        if low in boys:
-            g = "Male"
-        elif low in girls:
-            g = "Female"
+    for raw_name in names:
+        nl = raw_name.lower()
+        if nl in boys:
+            g = "M"
+        elif nl in girls:
+            g = "F"
         else:
-            g = rest_gender
-        child, bnotes = add_child_impl(db, parent_ref, name=name, gender=g)
-        added.append({"id": child["id"], "name": child["name"], "gender": g})
-        branch_notes.extend(bnotes)
+            g = default_g
+        cid = generate_person_id(db, raw_name)
+        db["people"][cid] = make_person(cid, raw_name, g)
+        insert_child(db, mid, cid, "end")
+        added.append({"id": cid, "name": raw_name, "gender": g})
 
-    save_db(db_dir, data_path, db, dry_run=args.dry_run)
-    prefix = "[dry-run] " if args.dry_run else ""
+    save_db(db_dir, data_file, db, dry_run=args.dry_run)
+    prefix = "[dry-run] Would add" if args.dry_run else "Added"
     summary = ", ".join(f"{a['name']} ({a['gender']}, id={a['id']})" for a in added)
-    lines = [
-        f"{prefix}Added {len(added)} children to {parent_ref.unit.get('name')} ({parent_ref.unit['id']}): {summary}.",
-        f"Children now: {format_kids_sequence(db, parent_ref.unit)}",
-    ] + list(dict.fromkeys(branch_notes))
-    emit(args, "\n".join(lines), {"added": added, "branchUpdates": list(dict.fromkeys(branch_notes))})
+    emit(
+        args,
+        f"{prefix} {len(added)} child(ren) to marriage {mid}: {summary}.",
+        {"marriageId": mid, "added": added, "anonSpouseId": anon_spouse},
+    )
 
 
 def cmd_add_spouse(args: argparse.Namespace) -> None:
-    db_dir, data_path, db = load_db(args.db)
-    ref = resolve_person(db, args.person)
-    if ref.is_spouse:
-        raise CliError(f"'{ref.person.get('name')}' already has a spouse: '{ref.unit.get('name')}' ({ref.unit['id']}).")
-    if isinstance(ref.unit.get("spouse"), dict):
-        raise CliError(
-            f"'{ref.person.get('name')}' already has a spouse: '{ref.unit['spouse'].get('name')}' ({ref.unit['spouse']['id']})."
-        )
+    db_dir, data_file, db = load_db(args.db)
+    pid = resolve_person(db, args.person)
+    person = db["people"][pid]
+    gender = parse_gender(args.gender, default=opposite_gender(person["gender"]))
+    if gender == person["gender"]:
+        raise CliError(f"Spouse must have opposite gender to '{pid}' ({person['gender']}).")
+    deceased, death_year, note = apply_life_args(args)
+    name = clean_name_input(args.name)
 
-    desired_gender = normalize_gender(args.gender) if args.gender else flip_gender(ref.gender)
-    if desired_gender == ref.gender:
-        raise CliError(
-            f"Spouse gender '{desired_gender}' matches '{ref.person.get('name')}' ({ref.gender}); "
-            "the current Family Tree couple card flips gender automatically."
-        )
+    # Check if person already has an unnamed placeholder spouse to replace in place
+    if not args.new_marriage:
+        for mid, sid in get_spouses(db, pid):
+            if is_anonymous(db["people"].get(sid)):
+                sp = db["people"][sid]
+                sp["name"] = name
+                sp["nickname"] = args.nickname or sp.get("nickname", "")
+                sp["birthYear"] = args.birth_year or sp.get("birthYear", "")
+                sp["deathYear"] = death_year or sp.get("deathYear", "")
+                sp["deceased"] = deceased or sp.get("deceased", False)
+                sp["note"] = note or sp.get("note", "")
+                if args.year:
+                    db["marriages"][mid]["year"] = args.year
+                save_db(db_dir, data_file, db, dry_run=args.dry_run)
+                prefix = "[dry-run] Would fill" if args.dry_run else "Filled"
+                emit(
+                    args,
+                    f"{prefix} anonymous spouse slot [id={sid}] of {display_name(person, pid)} with {display_name(sp, sid)} (marriage {mid}).",
+                    {"id": sid, "marriageId": mid, "replacedAnonymous": True},
+                )
+                return
 
-    sid = unique_id(db, args.name)
-    spouse_obj: dict[str, Any] = {"id": sid, "name": args.name.strip()}
-    if args.nickname:
-        spouse_obj["nickname"] = args.nickname.strip()
-    if args.life:
-        spouse_obj["life"] = args.life.strip()
-    if args.late:
-        spouse_obj["late"] = True
-    ref.unit["spouse"] = spouse_obj
-
-    bnotes = sync_branch_labels(db)
-    save_db(db_dir, data_path, db, dry_run=args.dry_run)
-    prefix = "[dry-run] " if args.dry_run else ""
-    lines = [
-        f"{prefix}Added spouse '{spouse_obj['name']}' ({desired_gender}, id={sid}) to '{ref.unit.get('name')}' ({ref.unit['id']})."
-    ] + bnotes
-    emit(args, "\n".join(lines), {"addedId": sid, "branchUpdates": bnotes})
+    sid = generate_person_id(db, name)
+    db["people"][sid] = make_person(
+        sid,
+        name,
+        gender,
+        nickname=args.nickname or "",
+        birth_year=args.birth_year or "",
+        death_year=death_year,
+        deceased=deceased,
+        note=note,
+    )
+    mid = create_marriage(db, pid, sid, year=args.year or "")
+    save_db(db_dir, data_file, db, dry_run=args.dry_run)
+    prefix = "[dry-run] Would marry" if args.dry_run else "Married"
+    emit(
+        args,
+        f"{prefix} {display_name(person, pid)} to {display_name(db['people'][sid], sid)} [id={sid}, marriage={mid}].",
+        {"id": sid, "marriageId": mid, "replacedAnonymous": False},
+    )
 
 
 def cmd_add_parent(args: argparse.Namespace) -> None:
-    db_dir, data_path, db = load_db(args.db)
-    child_ref = resolve_person(db, args.person)
-    parent_obj, note, bnotes = add_parent_impl(
-        db,
-        child_ref,
-        name=args.name,
-        role=args.role,
-        gender=args.gender,
-        nickname=args.nickname,
-        life=args.life,
-        late=args.late,
+    db_dir, data_file, db = load_db(args.db)
+    pid = resolve_person(db, args.person)
+    role = args.role.lower()
+    gender = "M" if role == "father" else "F"
+    if args.gender and parse_gender(args.gender) != gender:
+        raise CliError(f"--role {role} requires gender {gender}.")
+    name = clean_name_input(args.name)
+    deceased, death_year, note = apply_life_args(args)
+
+    pm_id = get_parent_marriage_id(db, pid)
+    if not pm_id:
+        pm_id = ensure_virtual_parents_for(db, pid)
+    pm = db["marriages"][pm_id]
+    slot_id = pm["husbandId"] if gender == "M" else pm["wifeId"]
+    slot_person = db["people"][slot_id]
+
+    if is_anonymous(slot_person):
+        slot_person["name"] = name
+        slot_person["nickname"] = args.nickname or slot_person.get("nickname", "")
+        slot_person["birthYear"] = args.birth_year or slot_person.get("birthYear", "")
+        slot_person["deathYear"] = death_year or slot_person.get("deathYear", "")
+        slot_person["deceased"] = deceased or slot_person.get("deceased", False)
+        slot_person["note"] = note or slot_person.get("note", "")
+        save_db(db_dir, data_file, db, dry_run=args.dry_run)
+        prefix = "[dry-run] Would fill" if args.dry_run else "Set"
+        emit(
+            args,
+            f"{prefix} {role} of {display_name(db['people'][pid], pid)}: {display_name(slot_person, slot_id)} [id={slot_id}, marriage={pm_id}].",
+            {"id": slot_id, "marriageId": pm_id},
+        )
+        return
+
+    raise CliError(
+        f"{display_name(db['people'][pid], pid)} already has a named {role}: "
+        f"{display_name(slot_person, slot_id)} [id={slot_id}]. "
+        f"Use `update {slot_id} --name \"...\"` to rename them."
     )
-    save_db(db_dir, data_path, db, dry_run=args.dry_run)
-    prefix = "[dry-run] " if args.dry_run else ""
-    lines = [f"{prefix}{note}: '{parent_obj['name']}' (id={parent_obj['id']})."] + bnotes
-    emit(args, "\n".join(lines), {"personId": parent_obj["id"], "branchUpdates": bnotes})
 
 
 def cmd_add_inlaw(args: argparse.Namespace) -> None:
-    db_dir, data_path, db = load_db(args.db)
-    by_person, _, _ = index_db(db)
-    ref = resolve_person(db, args.person)
-    rel = args.relation.strip().lower().replace("_", "-")
+    db_dir, data_file, db = load_db(args.db)
+    pid = resolve_person(db, args.person)
+    person = db["people"][pid]
+    relation = args.relation.lower()
+    name = clean_name_input(args.name)
+    deceased, death_year, note = apply_life_args(args)
 
-    spouse_id: str | None = None
-    if ref.is_spouse:
-        spouse_id = ref.unit["id"]
-    elif isinstance(ref.unit.get("spouse"), dict):
-        spouse_id = ref.unit["spouse"]["id"]
+    if relation in {"mother-in-law", "father-in-law", "brother-in-law", "sister-in-law"}:
+        spouses = get_spouses(db, pid)
+        if not spouses:
+            raise CliError(f"{display_name(person, pid)} has no spouse yet. Add a spouse first with `add-spouse`.")
+        if args.marriage:
+            matches = [(mid, sid) for mid, sid in spouses if mid == args.marriage]
+            if not matches:
+                raise CliError(f"Marriage '{args.marriage}' does not belong to '{pid}'.")
+            _, spouse_id = matches[0]
+        elif len(spouses) == 1:
+            _, spouse_id = spouses[0]
+        else:
+            opts = "\n".join(f"  - --marriage {mid} (spouse: {display_name(db['people'][sid], sid)})" for mid, sid in spouses)
+            raise CliError(f"Multiple marriages for '{pid}'. Re-run with --marriage:\n{opts}", exit_code=2)
 
-    if rel in {"mother-in-law", "father-in-law", "brother-in-law", "sister-in-law"}:
-        if not spouse_id or spouse_id not in by_person:
-            raise CliError(
-                f"'{ref.person.get('name')}' has no spouse recorded, so '{rel}' cannot be attached yet. "
-                "Add the spouse first with 'add-spouse'."
-            )
-        spouse_ref = by_person[spouse_id]
-        if rel in {"mother-in-law", "father-in-law"}:
-            role = "mother" if rel == "mother-in-law" else "father"
-            parent_obj, note, bnotes = add_parent_impl(
-                db,
-                spouse_ref,
-                name=args.name,
-                role=role,
-                nickname=args.nickname,
-                life=args.life,
-                late=args.late,
-            )
-            save_db(db_dir, data_path, db, dry_run=args.dry_run)
-            prefix = "[dry-run] " if args.dry_run else ""
-            lines = [
-                f"{prefix}Added {rel} of '{ref.person.get('name')}' (via spouse '{spouse_ref.person.get('name')}'): "
-                f"'{parent_obj['name']}' (id={parent_obj['id']}). {note}."
-            ] + bnotes
-            emit(args, "\n".join(lines), {"personId": parent_obj["id"], "viaSpouse": spouse_id, "branchUpdates": bnotes})
+        if relation in {"mother-in-law", "father-in-law"}:
+            target_g = "F" if relation == "mother-in-law" else "M"
+            sub = argparse.Namespace(**vars(args))
+            sub.person = spouse_id
+            sub.role = "mother" if target_g == "F" else "father"
+            sub.gender = target_g
+            cmd_add_parent(sub)
             return
-
-        sib_gender = "Male" if rel == "brother-in-law" else "Female"
-        sib_unit, created_virtual, parent_unit, bnotes = add_sibling_impl(
-            db,
-            spouse_ref,
-            name=args.name,
-            gender=sib_gender,
-            nickname=args.nickname,
-            life=args.life,
-            late=args.late,
+        target_g = "M" if relation == "brother-in-law" else "F"
+        pm_id = ensure_virtual_parents_for(db, spouse_id)
+        new_id = generate_person_id(db, name)
+        db["people"][new_id] = make_person(
+            new_id, name, target_g,
+            nickname=args.nickname or "",
+            birth_year=args.birth_year or "",
+            death_year=death_year,
+            deceased=deceased,
+            note=note,
         )
-        save_db(db_dir, data_path, db, dry_run=args.dry_run)
-        prefix = "[dry-run] " if args.dry_run else ""
-        virt_note = f" Created virtual unnamed parents '{parent_unit['id']}'." if created_virtual else ""
-        lines = [
-            f"{prefix}Added {rel} of '{ref.person.get('name')}' (sibling of spouse '{spouse_ref.person.get('name')}'): "
-            f"'{sib_unit['name']}' (id={sib_unit['id']}).{virt_note}"
-        ] + bnotes
-        emit(args, "\n".join(lines), {"personId": sib_unit["id"], "viaSpouse": spouse_id, "createdVirtualParents": created_virtual, "branchUpdates": bnotes})
+        insert_child(db, pm_id, new_id, "end")
+        save_db(db_dir, data_file, db, dry_run=args.dry_run)
+        prefix = "[dry-run] Would add" if args.dry_run else "Added"
+        emit(
+            args,
+            f"{prefix} {relation} {display_name(db['people'][new_id], new_id)} [id={new_id}] as sibling of {display_name(db['people'][spouse_id], spouse_id)}.",
+            {"id": new_id, "spouseId": spouse_id, "marriageId": pm_id},
+        )
         return
 
-    if rel in {"son-in-law", "daughter-in-law"}:
-        kids = ref.unit.get("kids") or []
-        eligible = []
-        target_kid_gender = "Female" if rel == "son-in-law" else "Male"
-        for kid_id in kids:
-            kr = by_person.get(kid_id)
-            if kr and kr.gender == target_kid_gender and not kr.is_spouse and not isinstance(kr.unit.get("spouse"), dict):
-                eligible.append(kr)
-        if len(eligible) == 1:
-            kid = eligible[0]
-            sid = unique_id(db, args.name)
-            sp = {"id": sid, "name": args.name.strip()}
-            if args.nickname:
-                sp["nickname"] = args.nickname.strip()
-            if args.life:
-                sp["life"] = args.life.strip()
-            if args.late:
-                sp["late"] = True
-            kid.unit["spouse"] = sp
-            bnotes = sync_branch_labels(db)
-            save_db(db_dir, data_path, db, dry_run=args.dry_run)
-            prefix = "[dry-run] " if args.dry_run else ""
-            lines = [f"{prefix}Added {rel} '{sp['name']}' (id={sid}) as spouse of '{kid.person.get('name')}'."] + bnotes
-            emit(args, "\n".join(lines), {"personId": sid, "viaChild": kid.person["id"], "branchUpdates": bnotes})
-            return
-        raise CliError(
-            f"Cannot uniquely choose which child marries '{args.name}' as {rel}. "
-            "Use 'add-spouse --person <child_id> --name ...' directly."
-        )
-
-    raise CliError(
-        f"Unsupported in-law relation '{args.relation}'. "
-        "Use mother-in-law, father-in-law, brother-in-law, sister-in-law, son-in-law, or daughter-in-law."
+    # son-in-law / daughter-in-law
+    child_gender = "F" if relation == "son-in-law" else "M"
+    spouse_gender = opposite_gender(child_gender)
+    candidates: list[str] = []
+    for mid in get_ordered_marriages(db, pid):
+        for cid in db["marriages"][mid].get("children", []):
+            if db["people"][cid]["gender"] == child_gender and not get_ordered_marriages(db, cid):
+                candidates.append(cid)
+    if not candidates:
+        raise CliError(f"No unmarried {'daughter' if child_gender == 'F' else 'son'} found for '{pid}'. Use `add-spouse` on the exact child ID instead.")
+    if len(candidates) > 1:
+        opts = "\n".join(f"  - {describe_person_line(db, cid)}" for cid in candidates)
+        raise CliError(f"Multiple unmarried children match; run `add-spouse --person <id> --name \"{name}\"`:\n{opts}", exit_code=2)
+    child_id = candidates[0]
+    new_id = generate_person_id(db, name)
+    db["people"][new_id] = make_person(
+        new_id, name, spouse_gender,
+        nickname=args.nickname or "",
+        birth_year=args.birth_year or "",
+        death_year=death_year,
+        deceased=deceased,
+        note=note,
+    )
+    mid = create_marriage(db, child_id, new_id)
+    save_db(db_dir, data_file, db, dry_run=args.dry_run)
+    prefix = "[dry-run] Would add" if args.dry_run else "Added"
+    emit(
+        args,
+        f"{prefix} {relation} {display_name(db['people'][new_id], new_id)} [id={new_id}] married to {display_name(db['people'][child_id], child_id)} (marriage {mid}).",
+        {"id": new_id, "childId": child_id, "marriageId": mid},
     )
 
 
 def cmd_add_sibling(args: argparse.Namespace) -> None:
-    db_dir, data_path, db = load_db(args.db)
-    ref = resolve_person(db, args.person)
-    gender = normalize_gender(args.gender)
-    position = "elder" if args.elder else ("younger" if args.younger else args.position)
-    sib_unit, created_virtual, parent_unit, bnotes = add_sibling_impl(
-        db,
-        ref,
-        name=args.name,
-        gender=gender,
-        nickname=args.nickname,
-        life=args.life,
-        late=args.late,
-        position=position,
-        spouse_name=args.spouse_name,
+    db_dir, data_file, db = load_db(args.db)
+    pid = resolve_person(db, args.person)
+    gender = parse_gender(args.gender)
+    name = clean_name_input(args.name)
+    deceased, death_year, note = apply_life_args(args)
+    pm_id = ensure_virtual_parents_for(db, pid)
+
+    pos = args.position or "end"
+    if args.elder:
+        pos = f"before:{pid}"
+    elif args.younger:
+        pos = f"after:{pid}"
+
+    sib_id = generate_person_id(db, name)
+    db["people"][sib_id] = make_person(
+        sib_id, name, gender,
+        nickname=args.nickname or "",
+        birth_year=args.birth_year or "",
+        death_year=death_year,
+        deceased=deceased,
+        note=note,
     )
-    save_db(db_dir, data_path, db, dry_run=args.dry_run)
-    prefix = "[dry-run] " if args.dry_run else ""
-    lines = [
-        f"{prefix}Added {gender} sibling '{sib_unit['name']}' (id={sib_unit['id']}) for '{ref.person.get('name')}'.",
-    ]
-    if created_virtual:
-        lines.append(f"Created virtual unnamed parents unit '{parent_unit['id']}' above '{ref.person['id']}' and '{sib_unit['id']}'.")
-    lines.append(f"Siblings now: {format_kids_sequence(db, parent_unit)}")
-    lines.extend(bnotes)
+    insert_child(db, pm_id, sib_id, pos)
+    if args.spouse_name:
+        sp_id = generate_person_id(db, args.spouse_name)
+        db["people"][sp_id] = make_person(sp_id, args.spouse_name, opposite_gender(gender))
+        create_marriage(db, sib_id, sp_id)
+
+    save_db(db_dir, data_file, db, dry_run=args.dry_run)
+    prefix = "[dry-run] Would add" if args.dry_run else "Added"
     emit(
         args,
-        "\n".join(lines),
-        {
-            "addedId": sib_unit["id"],
-            "parentUnitId": parent_unit["id"],
-            "createdVirtualParents": created_virtual,
-            "branchUpdates": bnotes,
-        },
+        f"{prefix} sibling {display_name(db['people'][sib_id], sib_id)} [id={sib_id}, {gender}] in marriage {pm_id}.\n"
+        f"Order: {format_kids_sequence(db, db['marriages'][pm_id]['children'])}",
+        {"id": sib_id, "parentMarriageId": pm_id},
     )
 
 
 def cmd_add_aunt_uncle(args: argparse.Namespace) -> None:
-    db_dir, data_path, db = load_db(args.db)
-    ref = resolve_person(db, args.person)
-    gender = normalize_gender(args.gender)
-    side = (args.side or "").strip().lower()
+    db_dir, data_file, db = load_db(args.db)
+    pid = resolve_person(db, args.person)
+    gender = parse_gender(args.gender)
+    name = clean_name_input(args.name)
+    deceased, death_year, note = apply_life_args(args)
 
-    parent_unit = get_parent_unit_of_person(db, ref)
-    created_virtual_parents = False
-    bnotes: list[str] = []
-    if parent_unit is None:
-        parent_unit, notes = create_virtual_parents_for(db, ref)
-        bnotes.extend(notes)
-        created_virtual_parents = True
-
-    by_person, _, _ = index_db(db)
-    p_primary = by_person[parent_unit["id"]]
-    p_spouse = by_person.get(parent_unit["spouse"]["id"]) if isinstance(parent_unit.get("spouse"), dict) else None
-
-    if side == "paternal":
-        chosen = p_primary if p_primary.gender == "Male" else p_spouse
-    elif side == "maternal":
-        chosen = p_primary if p_primary.gender == "Female" else p_spouse
-    elif side == "":
-        # Prefer whichever parent already has parents recorded (bloodline link); else default to unit primary.
-        if p_spouse and get_parent_unit_of_person(db, p_spouse) and not get_parent_unit_of_person(db, p_primary):
-            chosen = p_spouse
-        else:
-            chosen = p_primary
+    pm_id = ensure_virtual_parents_for(db, pid)
+    pm = db["marriages"][pm_id]
+    if args.side == "paternal":
+        target_parent = pm["husbandId"]
+    elif args.side == "maternal":
+        target_parent = pm["wifeId"]
     else:
-        raise CliError(f"Invalid --side '{args.side}'. Use 'paternal' or 'maternal'.")
+        # Prefer whichever parent already connects to grandparents
+        if get_parent_marriage_id(db, pm["husbandId"]):
+            target_parent = pm["husbandId"]
+        elif get_parent_marriage_id(db, pm["wifeId"]):
+            target_parent = pm["wifeId"]
+        else:
+            target_parent = pm["husbandId"]
 
-    if chosen is None:
-        # Missing spouse on the requested side -> add unnamed spouse placeholder so aunt/uncle attaches properly.
-        role = "father" if side == "paternal" else "mother"
-        new_p, _, notes = add_parent_impl(db, ref, name="Unknown", role=role)
-        bnotes.extend(notes)
-        by_person, _, _ = index_db(db)
-        chosen = by_person[new_p["id"]]
-
-    rel_unit, created_virtual_gp, gp_unit, notes2 = add_sibling_impl(
-        db,
-        chosen,
-        name=args.name,
-        gender=gender,
-        nickname=args.nickname,
-        life=args.life,
-        late=args.late,
+    gp_mid = ensure_virtual_parents_for(db, target_parent)
+    au_id = generate_person_id(db, name)
+    db["people"][au_id] = make_person(
+        au_id, name, gender,
+        nickname=args.nickname or "",
+        birth_year=args.birth_year or "",
+        death_year=death_year,
+        deceased=deceased,
+        note=note,
     )
-    bnotes.extend(notes2)
-    bnotes = list(dict.fromkeys(bnotes))
-    save_db(db_dir, data_path, db, dry_run=args.dry_run)
-
-    prefix = "[dry-run] " if args.dry_run else ""
-    label = "aunt" if gender == "Female" else "uncle"
-    side_label = "paternal" if chosen.gender == "Male" else "maternal"
-    lines = [
-        f"{prefix}Added {side_label} {label} '{rel_unit['name']}' (id={rel_unit['id']}) for '{ref.person.get('name')}' "
-        f"(sibling of '{chosen.person.get('name')}')."
-    ]
-    if created_virtual_parents:
-        lines.append(f"Created virtual unnamed parents unit '{parent_unit['id']}' for '{ref.person['id']}'.")
-    if created_virtual_gp:
-        lines.append(f"Created virtual unnamed grandparents unit '{gp_unit['id']}' above '{chosen.person['id']}' and '{rel_unit['id']}'.")
-    lines.append(f"Parent's siblings now: {format_kids_sequence(db, gp_unit)}")
-    lines.extend(bnotes)
+    insert_child(db, gp_mid, au_id, "end")
+    save_db(db_dir, data_file, db, dry_run=args.dry_run)
+    prefix = "[dry-run] Would add" if args.dry_run else "Added"
     emit(
         args,
-        "\n".join(lines),
-        {
-            "addedId": rel_unit["id"],
-            "viaParentId": chosen.person["id"],
-            "grandparentUnitId": gp_unit["id"],
-            "createdVirtualParents": created_virtual_parents,
-            "createdVirtualGrandparents": created_virtual_gp,
-            "branchUpdates": bnotes,
-        },
+        f"{prefix} {'uncle' if gender == 'M' else 'aunt'} {display_name(db['people'][au_id], au_id)} "
+        f"[id={au_id}] as sibling of {display_name(db['people'][target_parent], target_parent)} (grandparent marriage {gp_mid}).",
+        {"id": au_id, "parentId": target_parent, "grandparentMarriageId": gp_mid},
     )
 
 
 def cmd_add_root(args: argparse.Namespace) -> None:
-    db_dir, data_path, db = load_db(args.db)
-    gender = normalize_gender(args.gender, default="Male")
-    unit = create_person_unit(
-        db,
-        name=args.name,
-        gender=gender,
-        nickname=args.nickname,
-        life=args.life,
-        late=args.late,
-        spouse_name=args.spouse_name,
+    db_dir, data_file, db = load_db(args.db)
+    gender = parse_gender(args.gender)
+    name = clean_name_input(args.name)
+    deceased, death_year, note = apply_life_args(args)
+    rid = generate_person_id(db, name)
+    db["people"][rid] = make_person(
+        rid, name, gender,
+        nickname=args.nickname or "",
+        birth_year=args.birth_year or "",
+        death_year=death_year,
+        deceased=deceased,
+        note=note,
     )
-    label = args.branch_label or infer_branch_label(db, unit["id"])
-    db.setdefault("branches", []).append({"rootId": unit["id"], "label": label})
-    bnotes = sync_branch_labels(db)
-    save_db(db_dir, data_path, db, dry_run=args.dry_run)
-    prefix = "[dry-run] " if args.dry_run else ""
-    emit(args, f"{prefix}Added root '{unit['name']}' (id={unit['id']}, branch='{label}').", {"addedId": unit["id"], "branchLabel": label})
+    mid = None
+    if args.spouse_name:
+        sid = generate_person_id(db, args.spouse_name)
+        db["people"][sid] = make_person(sid, args.spouse_name, opposite_gender(gender))
+        mid = create_marriage(db, rid, sid)
+    br = ensure_branch_for_root(db, rid, args.branch_label)
+    save_db(db_dir, data_file, db, dry_run=args.dry_run)
+    prefix = "[dry-run] Would add" if args.dry_run else "Added"
+    emit(
+        args,
+        f"{prefix} root {display_name(db['people'][rid], rid)} [id={rid}] in branch '{br['label']}' (id={br['id']}).",
+        {"id": rid, "branchId": br["id"], "branchLabel": br["label"], "marriageId": mid},
+    )
+
+
+# ---------------------------------------------------------------------------
+# Update & Remove Commands
+# ---------------------------------------------------------------------------
 
 
 def cmd_update(args: argparse.Namespace) -> None:
-    db_dir, data_path, db = load_db(args.db)
-    ref = resolve_person(db, args.person)
-    p = ref.person
+    db_dir, data_file, db = load_db(args.db)
+    pid = resolve_person(db, args.person)
+    p = db["people"][pid]
     changes: list[str] = []
 
     if args.name is not None:
-        old = p.get("name", "")
-        p["name"] = args.name.strip()
-        changes.append(f"name: '{old}' -> '{p['name']}'")
-
-    if args.surname is not None:
-        surname = args.surname.strip()
-        old = p.get("name", "").strip()
-        parts = old.split()
-        if is_placeholder_name(old):
-            raise CliError(f"Cannot set only surname on unnamed placeholder '{old}'. Pass --name with full name.")
-        if len(parts) >= 2:
-            parts[-1] = surname
-            p["name"] = " ".join(parts)
-        else:
-            p["name"] = f"{old} {surname}" if surname else old
-        changes.append(f"name: '{old}' -> '{p['name']}'")
+        new_name = clean_name_input(args.name)
+        changes.append(f"name: {p['name']!r} -> {new_name!r}")
+        p["name"] = new_name
+    elif args.surname is not None:
+        sn = args.surname.strip()
+        parts = [pt for pt in (p.get("name") or "").split() if pt]
+        new_name = f"{parts[0]} {sn}" if len(parts) == 1 else (" ".join(parts[:-1] + [sn]) if len(parts) >= 2 else sn)
+        changes.append(f"name: {p['name']!r} -> {new_name!r}")
+        p["name"] = new_name
 
     if args.clear_nickname:
-        if p.pop("nickname", None) is not None:
-            changes.append("cleared nickname")
+        changes.append(f"nickname: {p.get('nickname')!r} -> ''")
+        p["nickname"] = ""
     elif args.nickname is not None:
-        old = p.get("nickname")
+        changes.append(f"nickname: {p.get('nickname')!r} -> {args.nickname.strip()!r}")
         p["nickname"] = args.nickname.strip()
-        changes.append(f"nickname: {old!r} -> {p['nickname']!r}")
 
-    if args.clear_life:
-        if p.pop("life", None) is not None:
-            changes.append("cleared life")
+    if args.birth_year is not None:
+        changes.append(f"birthYear: {p.get('birthYear')!r} -> {args.birth_year.strip()!r}")
+        p["birthYear"] = args.birth_year.strip()
+
+    if args.death_year is not None:
+        changes.append(f"deathYear: {p.get('deathYear')!r} -> {args.death_year.strip()!r}")
+        p["deathYear"] = args.death_year.strip()
+        if args.death_year.strip():
+            p["deceased"] = True
+
+    if args.clear_note or args.clear_life:
+        changes.append(f"note: {p.get('note')!r} -> ''")
+        p["note"] = ""
+    elif args.note is not None:
+        changes.append(f"note: {p.get('note')!r} -> {args.note.strip()!r}")
+        p["note"] = args.note.strip()
     elif args.life is not None:
-        old = p.get("life")
-        p["life"] = args.life.strip()
-        changes.append(f"life: {old!r} -> {p['life']!r}")
+        dec, dy, note = parse_death_fields(args.life, bool(p.get("deceased")))
+        changes.append(f"note: {p.get('note')!r} -> {note!r}")
+        p["note"] = note
+        if dec:
+            p["deceased"] = True
+        if dy:
+            p["deathYear"] = dy
 
     if args.gender is not None:
-        new_g = normalize_gender(args.gender)
-        if ref.is_spouse:
-            raise CliError("Spouse gender is inferred as the opposite of the primary unit. Update the primary unit's gender if needed.")
-        if new_g == "Male":
-            p.pop("gender", None)
-        else:
+        new_g = parse_gender(args.gender)
+        if new_g != p["gender"]:
+            if get_ordered_marriages(db, pid):
+                raise CliError(
+                    f"Cannot change gender of married person '{pid}' (marriages require opposite-gender husband/wife). "
+                    "Edit in the app UI or remove/recreate the marriage."
+                )
+            changes.append(f"gender: {p['gender']} -> {new_g}")
             p["gender"] = new_g
-        changes.append(f"gender -> {new_g}")
 
-    if args.late is not None:
-        flag = parse_bool_flag(args.late)
-        if flag:
-            p["late"] = True
-        else:
-            p.pop("late", None)
-        changes.append(f"late -> {flag}")
+    dec_arg = args.deceased if args.deceased is not None else args.late
+    if dec_arg is not None:
+        flag = parse_bool(dec_arg)
+        changes.append(f"deceased: {p.get('deceased')} -> {flag}")
+        p["deceased"] = flag
+        if not flag:
+            p["deathYear"] = ""
 
     if not changes:
-        raise CliError("No changes specified. Pass --name, --surname, --nickname, --life, --gender, or --late.")
+        emit(args, f"No changes specified for {display_name(p, pid)}.", {"id": pid, "changes": []})
+        return
 
-    bnotes = sync_branch_labels(db)
-    save_db(db_dir, data_path, db, dry_run=args.dry_run)
-    prefix = "[dry-run] " if args.dry_run else ""
-    lines = [f"{prefix}Updated '{p['id']}': " + "; ".join(changes)] + bnotes
-    emit(args, "\n".join(lines), {"id": p["id"], "changes": changes, "branchUpdates": bnotes})
+    save_db(db_dir, data_file, db, dry_run=args.dry_run)
+    prefix = "[dry-run] Would update" if args.dry_run else "Updated"
+    emit(args, f"{prefix} {display_name(p, pid)} [id={pid}]:\n  - " + "\n  - ".join(changes), {"id": pid, "changes": changes})
 
 
 def cmd_mark_deceased(args: argparse.Namespace) -> None:
-    db_dir, data_path, db = load_db(args.db)
-    ref = resolve_person(db, args.person)
-    p = ref.person
-
-    if args.date:
-        # Validate ISO date format YYYY-MM-DD
-        dt.date.fromisoformat(args.date.strip())
-        expiry = f"Expired.{args.date.strip()}"
+    db_dir, data_file, db = load_db(args.db)
+    pid = resolve_person(db, args.person)
+    p = db["people"][pid]
+    death_year = ""
+    if args.year:
+        death_year = str(args.year).strip()
+    elif args.date:
+        death_year = str(args.date).strip()
     elif args.relative:
-        resolved = parse_relative_date(args.relative)
-        expiry = f"Expired.{resolved.isoformat()}"
-    elif args.year:
-        if not re.fullmatch(r"\d{4}", str(args.year).strip()):
-            raise CliError(f"Expected 4-digit year, got '{args.year}'.")
-        expiry = f"Expired.{str(args.year).strip()}"
-    elif args.age is not None:
-        expiry = f"Expired.{args.age}yo"
-    elif args.note:
-        expiry = args.note.strip()
-        if not re.search(r"exp", expiry, flags=re.IGNORECASE):
-            expiry = f"Expired.{expiry}"
-    else:
-        expiry = "Expired"
+        death_year = resolve_relative_date(args.relative)
+    elif args.age:
+        death_year = f"{args.age}yo"
 
-    p["late"] = True
-    p["life"] = format_life_with_expiry(p.get("life"), expiry)
-    save_db(db_dir, data_path, db, dry_run=args.dry_run)
-    prefix = "[dry-run] " if args.dry_run else ""
+    p["deceased"] = True
+    if death_year:
+        p["deathYear"] = death_year
+    if args.note:
+        existing = (p.get("note") or "").strip()
+        p["note"] = f"{existing}, {args.note.strip()}" if existing else args.note.strip()
+
+    save_db(db_dir, data_file, db, dry_run=args.dry_run)
+    prefix = "[dry-run] Would mark" if args.dry_run else "Marked"
     emit(
         args,
-        f"{prefix}Marked '{p.get('name')}' (id={p['id']}) as deceased: late=true, life='{p['life']}'.",
-        {"id": p["id"], "late": True, "life": p["life"]},
+        f"{prefix} {display_name(p, pid)} [id={pid}] as deceased"
+        + (f" ({p['deathYear']})" if p.get("deathYear") else "")
+        + ".",
+        {"id": pid, "deceased": True, "deathYear": p.get("deathYear", ""), "note": p.get("note", "")},
     )
 
 
-def _resolve_kid_in_parent(db: dict[str, Any], parent_unit: dict[str, Any], token: str) -> str:
-    kids = parent_unit.get("kids") or []
-    by_person, _, _ = index_db(db)
-    t = token.strip()
-    tl = t.lower()
-    if t in kids:
-        return t
-    # Match exact id/name/nick among THIS parent's kids first.
-    exact = [
-        k for k in kids
-        if k.lower() == tl
-        or (k in by_person and (by_person[k].person.get("name") or "").strip().lower() == tl)
-        or (k in by_person and (by_person[k].person.get("nickname") or "").strip().lower() == tl)
-    ]
-    if len(exact) == 1:
-        return exact[0]
-    first = [
-        k for k in kids
-        if k in by_person
-        and (by_person[k].person.get("name") or "").strip().split()[:1]
-        and (by_person[k].person.get("name") or "").strip().split()[0].lower() == tl
-    ]
-    if len(first) == 1:
-        return first[0]
-    sub = [
-        k for k in kids
-        if k in by_person and (
-            tl in k.lower()
-            or tl in (by_person[k].person.get("name") or "").lower()
-            or tl in (by_person[k].person.get("nickname") or "").lower()
-        )
-    ]
-    if len(sub) == 1:
-        return sub[0]
-    available = format_kids_sequence(db, parent_unit)
-    raise CliError(f"Could not uniquely match child '{token}' under '{parent_unit['id']}'. Available: {available}", exit_code=2)
-
-
-def cmd_set_kids_order(args: argparse.Namespace) -> None:
-    db_dir, data_path, db = load_db(args.db)
-    parent_ref = resolve_person(db, args.parent)
-    parent_unit = parent_ref.unit
-    kids = list(parent_unit.get("kids") or [])
-    if not kids:
-        raise CliError(f"'{parent_unit.get('name')}' ({parent_unit['id']}) has no children to reorder.")
-    tokens = parse_list_arg(args.order)
-    if not tokens:
-        raise CliError("--order must list child names or IDs.")
-
-    before = format_kids_sequence(db, parent_unit)
-    ordered_ids: list[str] = []
-    for tok in tokens:
-        kid_id = _resolve_kid_in_parent(db, parent_unit, tok)
-        if kid_id in ordered_ids:
-            raise CliError(f"Duplicate child '{kid_id}' in --order.")
-        ordered_ids.append(kid_id)
-
-    missing = [k for k in kids if k not in ordered_ids]
-    if missing and args.strict:
-        raise CliError(f"Missing child ID(s) in strict mode: {', '.join(missing)}")
-    ordered_ids.extend(missing)
-
-    parent_unit["kids"] = ordered_ids
-    after = format_kids_sequence(db, parent_unit)
-    save_db(db_dir, data_path, db, dry_run=args.dry_run)
-    prefix = "[dry-run] " if args.dry_run else ""
-    lines = [
-        f"{prefix}Reordered children of '{parent_unit.get('name')}' ({parent_unit['id']}):",
-        f"  Before: {before}",
-        f"  After:  {after}",
-    ]
-    emit(args, "\n".join(lines), {"parentUnitId": parent_unit["id"], "before": kids, "after": ordered_ids})
-
-
-def cmd_place_kid(args: argparse.Namespace) -> None:
-    db_dir, data_path, db = load_db(args.db)
-    if args.elder and args.younger:
-        person_q, before_q, after_q = args.elder, args.younger, None
-    elif args.person:
-        person_q, before_q, after_q = args.person, args.before, args.after
+def cmd_set_status(args: argparse.Namespace) -> None:
+    db_dir, data_file, db = load_db(args.db)
+    label = str(args.label or "").strip()
+    if len(label) > MAX_STATUS_LEN:
+        raise CliError(f"Status badge must be at most {MAX_STATUS_LEN} characters (got {len(label)}).")
+    if args.marriage:
+        mid = args.marriage
+        if mid not in db["marriages"]:
+            raise CliError(f"Marriage '{mid}' not found.")
+        db["marriages"][mid]["placeholderStatus"] = label
+        save_db(db_dir, data_file, db, dry_run=args.dry_run)
+        prefix = "[dry-run] Would set" if args.dry_run else "Set"
+        emit(args, f"{prefix} marriage '{mid}' placeholderStatus to {label!r}.", {"marriageId": mid, "label": label})
+        return
+    if not args.person:
+        raise CliError("Pass --person <id> or --marriage <id>.")
+    pid = resolve_person(db, args.person)
+    if label:
+        db["daughterStatus"][pid] = label
     else:
-        raise CliError("Pass --person <P> with (--before <Q> | --after <Q> | --first | --last | --index N), or --elder <B> --younger <H>.")
-
-    ref = resolve_person(db, person_q)
-    parent_unit = get_parent_unit_of_person(db, ref)
-    if not parent_unit:
-        raise CliError(f"'{ref.person.get('name')}' has no parent unit.")
-    kids = list(parent_unit.get("kids") or [])
-    before = format_kids_sequence(db, parent_unit)
-    pid = ref.person["id"]
-    if pid not in kids:
-        raise CliError(f"'{pid}' is not listed in '{parent_unit['id']}'.kids.")
-
-    new_kids = [k for k in kids if k != pid]
-    if args.first:
-        new_kids.insert(0, pid)
-    elif args.last:
-        new_kids.append(pid)
-    elif args.index is not None:
-        idx = max(0, min(len(new_kids), args.index))
-        new_kids.insert(idx, pid)
-    elif before_q:
-        anchor_id = _resolve_kid_in_parent(db, parent_unit, before_q)
-        if anchor_id == pid:
-            raise CliError("Cannot place a person before themselves.")
-        new_kids.insert(new_kids.index(anchor_id), pid)
-    elif after_q:
-        anchor_id = _resolve_kid_in_parent(db, parent_unit, after_q)
-        if anchor_id == pid:
-            raise CliError("Cannot place a person after themselves.")
-        new_kids.insert(new_kids.index(anchor_id) + 1, pid)
-    else:
-        raise CliError("Specify one of --before, --after, --first, --last, or --index.")
-
-    parent_unit["kids"] = new_kids
-    after = format_kids_sequence(db, parent_unit)
-    save_db(db_dir, data_path, db, dry_run=args.dry_run)
-    prefix = "[dry-run] " if args.dry_run else ""
-    lines = [
-        f"{prefix}Updated sibling order under '{parent_unit.get('name')}' ({parent_unit['id']}):",
-        f"  Before: {before}",
-        f"  After:  {after}",
-    ]
-    emit(args, "\n".join(lines), {"parentUnitId": parent_unit["id"], "before": kids, "after": new_kids})
-
-
-def cmd_swap_kids(args: argparse.Namespace) -> None:
-    db_dir, data_path, db = load_db(args.db)
-    ref_a = resolve_person(db, args.a)
-    parent_unit = get_parent_unit_of_person(db, ref_a)
-    if not parent_unit:
-        raise CliError(f"'{ref_a.person.get('name')}' has no parent unit.")
-    kid_a = ref_a.person["id"]
-    kid_b = _resolve_kid_in_parent(db, parent_unit, args.b)
-    kids = list(parent_unit.get("kids") or [])
-    before = format_kids_sequence(db, parent_unit)
-    ia, ib = kids.index(kid_a), kids.index(kid_b)
-    swapped = list(kids)
-    swapped[ia], swapped[ib] = swapped[ib], swapped[ia]
-    parent_unit["kids"] = swapped
-    after = format_kids_sequence(db, parent_unit)
-    save_db(db_dir, data_path, db, dry_run=args.dry_run)
-    prefix = "[dry-run] " if args.dry_run else ""
-    lines = [
-        f"{prefix}Swapped '{kid_a}' and '{kid_b}' under '{parent_unit.get('name')}' ({parent_unit['id']}):",
-        f"  Before: {before}",
-        f"  After:  {after}",
-    ]
-    emit(args, "\n".join(lines), {"parentUnitId": parent_unit["id"], "before": kids, "after": swapped})
-
-
-def cmd_reverse_kids(args: argparse.Namespace) -> None:
-    db_dir, data_path, db = load_db(args.db)
-    parent_ref = resolve_person(db, args.parent)
-    parent_unit = parent_ref.unit
-    kids = list(parent_unit.get("kids") or [])
-    before = format_kids_sequence(db, parent_unit)
-    parent_unit["kids"] = list(reversed(kids))
-    after = format_kids_sequence(db, parent_unit)
-    save_db(db_dir, data_path, db, dry_run=args.dry_run)
-    prefix = "[dry-run] " if args.dry_run else ""
-    emit(args, f"{prefix}Reversed children of '{parent_unit['id']}':\n  Before: {before}\n  After:  {after}")
-
-
-def cmd_rename_branch(args: argparse.Namespace) -> None:
-    db_dir, data_path, db = load_db(args.db)
-    q = args.branch.strip().lower()
-    target = None
-    for b in db.get("branches", []):
-        if b["rootId"].lower() == q or b["label"].lower() == q or q in b["label"].lower():
-            target = b
-            break
-    if not target:
-        raise CliError(f"Branch '{args.branch}' not found. Run 'branches' to list available branches.")
-    old = target["label"]
-    target["label"] = args.label.strip()
-    save_db(db_dir, data_path, db, dry_run=args.dry_run)
-    prefix = "[dry-run] " if args.dry_run else ""
-    emit(args, f"{prefix}Renamed branch '{target['rootId']}': '{old}' -> '{target['label']}'.", {"rootId": target["rootId"], "label": target["label"]})
-
-
-def cmd_set_primary_parent(args: argparse.Namespace) -> None:
-    db_dir, data_path, db = load_db(args.db)
-    child_ref = resolve_person(db, args.person)
-    parent_ref = resolve_person(db, args.parent)
-    db.setdefault("primaryParents", {})[child_ref.unit["id"]] = parent_ref.unit["id"]
-    save_db(db_dir, data_path, db, dry_run=args.dry_run)
-    prefix = "[dry-run] " if args.dry_run else ""
-    emit(args, f"{prefix}Set primary parent of '{child_ref.unit['id']}' to '{parent_ref.unit['id']}'.")
+        db["daughterStatus"].pop(pid, None)
+    save_db(db_dir, data_file, db, dry_run=args.dry_run)
+    prefix = "[dry-run] Would set" if args.dry_run else "Set"
+    emit(args, f"{prefix} daughterStatus[{pid}] to {label!r}.", {"id": pid, "label": label})
 
 
 def cmd_set_parents(args: argparse.Namespace) -> None:
-    db_dir, data_path, db = load_db(args.db)
-    ref = resolve_person(db, args.person)
-    new_parent_ref = resolve_person(db, args.parent)
-    old_parent_unit = get_parent_unit_of_person(db, ref)
-    pid = ref.person["id"]
-    if old_parent_unit and pid in (old_parent_unit.get("kids") or []):
-        old_parent_unit["kids"] = [k for k in old_parent_unit["kids"] if k != pid]
-    ref.person["parent"] = new_parent_ref.unit["id"]
-    insert_kid_id(new_parent_ref.unit, pid, position="end")
-    if args.primary:
-        db.setdefault("primaryParents", {})[ref.unit["id"]] = new_parent_ref.unit["id"]
-    bnotes = sync_branch_labels(db)
-    save_db(db_dir, data_path, db, dry_run=args.dry_run)
-    prefix = "[dry-run] " if args.dry_run else ""
-    lines = [f"{prefix}Moved '{ref.person.get('name')}' ({pid}) under parent unit '{new_parent_ref.unit['id']}'."] + bnotes
-    emit(args, "\n".join(lines), {"branchUpdates": bnotes})
+    db_dir, data_file, db = load_db(args.db)
+    pid = resolve_person(db, args.person)
+    parent_id = resolve_person(db, args.parent, "parent")
+    new_mid, anon_spouse = ensure_parent_marriage(db, parent_id, explicit_marriage_id=args.marriage)
+    old_mid = get_parent_marriage_id(db, pid)
+    if old_mid == new_mid:
+        emit(args, f"{display_name(db['people'][pid], pid)} is already a child of marriage {new_mid}.", {"id": pid, "marriageId": new_mid})
+        return
+    if old_mid:
+        db["marriages"][old_mid]["children"] = [c for c in db["marriages"][old_mid]["children"] if c != pid]
+    insert_child(db, new_mid, pid, "end")
+    remove_branch_if_root(db, pid)
+    save_db(db_dir, data_file, db, dry_run=args.dry_run)
+    prefix = "[dry-run] Would move" if args.dry_run else "Moved"
+    emit(
+        args,
+        f"{prefix} {display_name(db['people'][pid], pid)} [id={pid}] under marriage {new_mid}.",
+        {"id": pid, "oldMarriageId": old_mid, "newMarriageId": new_mid, "anonSpouseId": anon_spouse},
+    )
 
 
 def cmd_remove(args: argparse.Namespace) -> None:
-    db_dir, data_path, db = load_db(args.db)
-    ref = resolve_person(db, args.person)
-    pid = ref.person["id"]
+    db_dir, data_file, db = load_db(args.db)
+    pid = resolve_person(db, args.person)
+    person = db["people"][pid]
+    mids = get_ordered_marriages(db, pid)
+    has_kids = any(db["marriages"][m]["children"] for m in mids)
+    if (mids or has_kids) and not args.force:
+        raise CliError(
+            f"{display_name(person, pid)} has {len(mids)} marriage(s) "
+            f"{'with children' if has_kids else ''}. Re-run with --force only if the user confirmed."
+        )
+    # Remove from parent marriage
+    pm_id = get_parent_marriage_id(db, pid)
+    if pm_id:
+        db["marriages"][pm_id]["children"] = [c for c in db["marriages"][pm_id]["children"] if c != pid]
+    # Remove marriages involving pid
+    for mid in mids:
+        m = db["marriages"].pop(mid, None)
+        if not m:
+            continue
+        other = m["wifeId"] if m["husbandId"] == pid else m["husbandId"]
+        db["husbandWifeOrder"].pop(pid, None)
+        db["wifeMarriageOrder"].pop(pid, None)
+        if other in db["husbandWifeOrder"]:
+            db["husbandWifeOrder"][other] = [x for x in db["husbandWifeOrder"][other] if x != mid]
+        if other in db["wifeMarriageOrder"]:
+            db["wifeMarriageOrder"][other] = [x for x in db["wifeMarriageOrder"][other] if x != mid]
+        # Any orphaned children become branch roots
+        for cid in m.get("children", []):
+            if cid in db["people"]:
+                ensure_branch_for_root(db, cid)
+    db["daughterStatus"].pop(pid, None)
+    remove_branch_if_root(db, pid)
+    del db["people"][pid]
+    save_db(db_dir, data_file, db, dry_run=args.dry_run)
+    prefix = "[dry-run] Would remove" if args.dry_run else "Removed"
+    emit(args, f"{prefix} {display_name(person, pid)} [id={pid}].", {"removed": pid})
 
-    if ref.is_spouse:
-        del ref.unit["spouse"]
-        parent_unit = get_parent_unit_of_person(db, ref)
-        if parent_unit and pid in (parent_unit.get("kids") or []):
-            parent_unit["kids"] = [k for k in parent_unit["kids"] if k != pid]
+
+# ---------------------------------------------------------------------------
+# Ordering Commands (Children & Marriages)
+# ---------------------------------------------------------------------------
+
+
+def get_parent_marriage_for_ordering(db: dict[str, Any], parent_query: str, marriage_arg: str | None) -> str:
+    parent_id = resolve_person(db, parent_query, "parent")
+    mids = get_ordered_marriages(db, parent_id)
+    if not mids:
+        raise CliError(f"{display_name(db['people'][parent_id], parent_id)} has no marriages/children.")
+    if marriage_arg:
+        if marriage_arg not in mids:
+            raise CliError(f"Marriage '{marriage_arg}' does not belong to '{parent_id}'.")
+        return marriage_arg
+    if len(mids) > 1:
+        opts = "\n".join(
+            f"  - --marriage {m} (children: {len(db['marriages'][m]['children'])})" for m in mids
+        )
+        raise CliError(f"Multiple marriages for '{parent_id}'. Re-run with --marriage:\n{opts}", exit_code=2)
+    return mids[0]
+
+
+def cmd_set_kids_order(args: argparse.Namespace) -> None:
+    db_dir, data_file, db = load_db(args.db)
+    mid = get_parent_marriage_for_ordering(db, args.parent, args.marriage)
+    kids = list(db["marriages"][mid].get("children", []))
+    before_txt = format_kids_sequence(db, kids)
+    tokens = parse_ordered_tokens(args.order)
+    if not tokens:
+        raise CliError("No children provided in --order.")
+
+    resolved: list[str] = []
+    for tok in tokens:
+        cid = resolve_child_token(db, kids, tok)
+        if cid in resolved:
+            raise CliError(f"Duplicate child '{cid}' in --order.")
+        resolved.append(cid)
+
+    missing = [cid for cid in kids if cid not in resolved]
+    if missing and args.strict:
+        raise CliError(f"Strict mode: missing children in --order: {', '.join(missing)}")
+    new_order = resolved + missing
+    db["marriages"][mid]["children"] = new_order
+    save_db(db_dir, data_file, db, dry_run=args.dry_run)
+    emit(
+        args,
+        f"Marriage {mid}:\n  Before: {before_txt}\n  After:  {format_kids_sequence(db, new_order)}",
+        {"marriageId": mid, "before": kids, "after": new_order},
+    )
+
+
+def cmd_place_kid(args: argparse.Namespace) -> None:
+    db_dir, data_file, db = load_db(args.db)
+    if args.elder and args.younger:
+        subject_q, before_q = args.elder, args.younger
+    elif args.person:
+        subject_q, before_q = args.person, args.before
     else:
-        if (ref.unit.get("kids") or []) and not args.force:
-            raise CliError(
-                f"'{ref.unit.get('name')}' ({pid}) still has children: {ref.unit['kids']}. "
-                "Re-parent them first or pass --force."
-            )
-        if isinstance(ref.unit.get("spouse"), dict) and not args.force:
-            raise CliError(
-                f"'{ref.unit.get('name')}' ({pid}) has spouse '{ref.unit['spouse'].get('name')}'. "
-                "Pass --force to remove the whole couple unit."
-            )
-        # Unlink from parent
-        parent_unit = get_parent_unit_of_person(db, ref)
-        if parent_unit and pid in (parent_unit.get("kids") or []):
-            parent_unit["kids"] = [k for k in parent_unit["kids"] if k != pid]
-        # Clear dangling parent pointers from kids if --force
-        for unit in db.get("people", []):
-            if unit.get("parent") == pid:
-                unit.pop("parent", None)
-            if isinstance(unit.get("spouse"), dict) and unit["spouse"].get("parent") == pid:
-                unit["spouse"].pop("parent", None)
-        db["people"] = [u for u in db["people"] if u["id"] != pid]
-        db["branches"] = [b for b in db.get("branches", []) if b.get("rootId") != pid]
-        pp = db.get("primaryParents", {})
-        pp.pop(pid, None)
-        for k in [k for k, v in pp.items() if v == pid]:
-            pp.pop(k, None)
+        raise CliError("Pass either (--elder A --younger B) or (--person A --before|--after|--first|--last|--index).")
 
-    bnotes = sync_branch_labels(db)
-    save_db(db_dir, data_path, db, dry_run=args.dry_run)
-    prefix = "[dry-run] " if args.dry_run else ""
-    lines = [f"{prefix}Removed '{pid}'."] + bnotes
-    emit(args, "\n".join(lines), {"removedId": pid, "branchUpdates": bnotes})
+    pid = resolve_person(db, subject_q, "child")
+    pm_id = get_parent_marriage_id(db, pid)
+    if not pm_id:
+        raise CliError(f"{display_name(db['people'][pid], pid)} has no parent marriage.")
+    kids = list(db["marriages"][pm_id].get("children", []))
+    before_txt = format_kids_sequence(db, kids)
+    kids.remove(pid)
 
-
-def cmd_repair(args: argparse.Namespace) -> None:
-    db_dir, data_path, db = load_db(args.db)
-    by_person, by_unit, unit_id_of = index_db(db)
-    fixes: list[str] = []
-
-    for unit in db.get("people", []):
-        uid = unit["id"]
-        # Remove dangling parent / sync missing kid back-reference
-        for person in [unit] + ([unit["spouse"]] if isinstance(unit.get("spouse"), dict) else []):
-            pid = person.get("parent")
-            if pid:
-                if pid not in unit_id_of:
-                    person.pop("parent", None)
-                    fixes.append(f"Removed dangling parent '{pid}' on '{person['id']}'.")
-                else:
-                    p_unit = by_unit[unit_id_of[pid]]
-                    person["parent"] = p_unit["id"]
-                    if person["id"] not in ensure_kids_list(p_unit):
-                        p_unit["kids"].append(person["id"])
-                        fixes.append(f"Added missing kid '{person['id']}' to '{p_unit['id']}'.kids.")
-        # Clean dangling / duplicate kids & add missing parent back-reference
-        cleaned_kids: list[str] = []
-        for kid_id in unit.get("kids") or []:
-            if kid_id not in by_person:
-                fixes.append(f"Removed dangling kid '{kid_id}' from '{uid}'.")
-                continue
-            if kid_id in cleaned_kids:
-                fixes.append(f"Removed duplicate kid '{kid_id}' from '{uid}'.")
-                continue
-            cleaned_kids.append(kid_id)
-            kref = by_person[kid_id]
-            if not kref.person.get("parent"):
-                kref.person["parent"] = uid
-                fixes.append(f"Added missing parent '{uid}' on '{kid_id}'.")
-        if cleaned_kids:
-            unit["kids"] = cleaned_kids
-        else:
-            unit.pop("kids", None)
-
-    fixes.extend(sync_branch_labels(db))
-    # Prune invalid primaryParents
-    pp = db.get("primaryParents", {})
-    for k in list(pp.keys()):
-        if k not in by_unit or pp[k] not in by_unit:
-            del pp[k]
-            fixes.append(f"Removed invalid primaryParents entry '{k}'.")
-
-    save_db(db_dir, data_path, db, dry_run=args.dry_run)
-    prefix = "[dry-run] " if args.dry_run else ""
-    if not fixes:
-        emit(args, f"{prefix}No structural fixes needed (database re-formatted cleanly).", {"fixes": []})
+    if before_q:
+        ref = resolve_child_token(db, kids, before_q)
+        kids.insert(kids.index(ref), pid)
+    elif args.after:
+        ref = resolve_child_token(db, kids, args.after)
+        kids.insert(kids.index(ref) + 1, pid)
+    elif args.first:
+        kids.insert(0, pid)
+    elif args.last:
+        kids.append(pid)
+    elif args.index is not None:
+        idx = max(0, min(len(kids), args.index))
+        kids.insert(idx, pid)
     else:
-        emit(args, f"{prefix}Applied {len(fixes)} fix(es):\n  - " + "\n  - ".join(fixes), {"fixes": fixes})
+        raise CliError("Specify a target position (--younger, --before, --after, --first, --last, or --index).")
+
+    db["marriages"][pm_id]["children"] = kids
+    save_db(db_dir, data_file, db, dry_run=args.dry_run)
+    emit(
+        args,
+        f"Marriage {pm_id}:\n  Before: {before_txt}\n  After:  {format_kids_sequence(db, kids)}",
+        {"marriageId": pm_id, "after": kids},
+    )
+
+
+def cmd_swap_kids(args: argparse.Namespace) -> None:
+    db_dir, data_file, db = load_db(args.db)
+    a = resolve_person(db, args.a, "first child")
+    b = resolve_person(db, args.b, "second child")
+    pm_a = get_parent_marriage_id(db, a)
+    pm_b = get_parent_marriage_id(db, b)
+    if not pm_a or pm_a != pm_b:
+        raise CliError(f"'{a}' and '{b}' are not siblings in the same parent marriage.")
+    kids = list(db["marriages"][pm_a].get("children", []))
+    before_txt = format_kids_sequence(db, kids)
+    ia, ib = kids.index(a), kids.index(b)
+    kids[ia], kids[ib] = kids[ib], kids[ia]
+    db["marriages"][pm_a]["children"] = kids
+    save_db(db_dir, data_file, db, dry_run=args.dry_run)
+    emit(
+        args,
+        f"Marriage {pm_a}:\n  Before: {before_txt}\n  After:  {format_kids_sequence(db, kids)}",
+        {"marriageId": pm_a, "after": kids},
+    )
+
+
+def cmd_reverse_kids(args: argparse.Namespace) -> None:
+    db_dir, data_file, db = load_db(args.db)
+    mid = get_parent_marriage_for_ordering(db, args.parent, args.marriage)
+    kids = list(db["marriages"][mid].get("children", []))
+    before_txt = format_kids_sequence(db, kids)
+    new_kids = list(reversed(kids))
+    db["marriages"][mid]["children"] = new_kids
+    save_db(db_dir, data_file, db, dry_run=args.dry_run)
+    emit(
+        args,
+        f"Marriage {mid}:\n  Before: {before_txt}\n  After:  {format_kids_sequence(db, new_kids)}",
+        {"marriageId": mid, "before": kids, "after": new_kids},
+    )
+
+
+def cmd_reorder_marriages(args: argparse.Namespace) -> None:
+    db_dir, data_file, db = load_db(args.db)
+    pid = resolve_person(db, args.person)
+    existing = get_ordered_marriages(db, pid)
+    tokens = parse_ordered_tokens(args.order)
+    if not tokens:
+        raise CliError("No marriage IDs provided in --order.")
+    for mid in tokens:
+        if mid not in existing:
+            raise CliError(f"Marriage '{mid}' does not belong to '{pid}'. Valid: {', '.join(existing)}")
+    new_order = list(dict.fromkeys(tokens + [m for m in existing if m not in tokens]))
+    key = "husbandWifeOrder" if db["people"][pid]["gender"] == "M" else "wifeMarriageOrder"
+    db[key][pid] = new_order
+    save_db(db_dir, data_file, db, dry_run=args.dry_run)
+    emit(
+        args,
+        f"Updated {key}[{pid}]: {' -> '.join(new_order)}",
+        {"id": pid, "before": existing, "after": new_order},
+    )
+
+
+# ---------------------------------------------------------------------------
+# Branch Commands
+# ---------------------------------------------------------------------------
+
+
+def cmd_rename_branch(args: argparse.Namespace) -> None:
+    db_dir, data_file, db = load_db(args.db)
+    br = resolve_branch(db, args.branch)
+    old = br.get("label", "")
+    br["label"] = args.label.strip()
+    save_db(db_dir, data_file, db, dry_run=args.dry_run)
+    prefix = "[dry-run] Would rename" if args.dry_run else "Renamed"
+    emit(args, f"{prefix} branch '{br['id']}': \"{old}\" -> \"{br['label']}\".", {"branch": br})
+
+
+def cmd_set_branch_gen(args: argparse.Namespace) -> None:
+    db_dir, data_file, db = load_db(args.db)
+    br = resolve_branch(db, args.branch)
+    val = str(args.pinned_gen).strip().lower()
+    br["pinnedGen"] = None if val in {"auto", "none", "null", ""} else int(val)
+    save_db(db_dir, data_file, db, dry_run=args.dry_run)
+    prefix = "[dry-run] Would set" if args.dry_run else "Set"
+    emit(args, f"{prefix} branch '{br['id']}' pinnedGen to {br['pinnedGen']!r}.", {"branch": br})
+
+
+# ---------------------------------------------------------------------------
+# Photo & ID Management Commands
+# ---------------------------------------------------------------------------
 
 
 def cmd_check_photos(args: argparse.Namespace) -> None:
     db_dir, _, db = load_db(args.db)
-    by_person, _, _ = index_db(db)
     img_dir = db_dir / "images"
     existing_files = {p.stem: p.name for p in img_dir.glob("*.jpg")} if img_dir.is_dir() else {}
-    missing = sorted(pid for pid, r in by_person.items() if pid not in existing_files and not is_placeholder_name(r.person.get("name")))
-    orphaned = sorted(name for stem, name in existing_files.items() if stem not in by_person)
+    people = db["people"]
+    missing = sorted(pid for pid, p in people.items() if pid not in existing_files and not is_anonymous(p))
+    orphaned = sorted(name for stem, name in existing_files.items() if stem not in people)
     lines = [
         f"Images folder: {img_dir}",
         f"Photos present: {len(existing_files)} | Missing (named people): {len(missing)} | Orphaned files: {len(orphaned)}",
@@ -2398,6 +1887,25 @@ def cmd_check_photos(args: argparse.Namespace) -> None:
     emit(args, "\n".join(lines), {"present": len(existing_files), "missing": missing, "orphaned": orphaned})
 
 
+def cmd_add_photo(args: argparse.Namespace) -> None:
+    db_dir, _, db = load_db(args.db)
+    pid = resolve_person(db, args.person)
+    src = Path(args.file).expanduser()
+    if not src.is_file():
+        raise CliError(f"Image file not found: {src}")
+    img_dir = db_dir / "images"
+    target = img_dir / f"{pid}.jpg"
+    if target.exists() and not args.overwrite:
+        raise CliError(f"Photo already exists at '{target}'. Pass --overwrite to replace it.")
+    raw = src.read_bytes()
+    resized = ensure_jpeg_max_width(raw, MAX_IMAGE_WIDTH)
+    if args.dry_run:
+        emit(args, f"[dry-run] Would write resized portrait ({len(resized)} bytes, max {MAX_IMAGE_WIDTH}px wide) to '{target}'.")
+        return
+    atomic_write_bytes(target, resized)
+    emit(args, f"Saved portrait for {display_name(db['people'][pid], pid)} to '{target}' ({len(resized)} bytes).", {"path": str(target)})
+
+
 def cmd_resize_photos(args: argparse.Namespace) -> None:
     db_dir, _, _ = load_db(args.db)
     img_dir = db_dir / "images"
@@ -2405,40 +1913,32 @@ def cmd_resize_photos(args: argparse.Namespace) -> None:
         (p for p in img_dir.iterdir() if p.is_file() and p.suffix.lower() == ".jpg"),
         key=lambda p: p.name.lower(),
     ) if img_dir.is_dir() else []
-    oversized = [(path, image_width(path)) for path in photos]
-    oversized = [(path, width) for path, width in oversized if width > MAX_PHOTO_WIDTH]
+    oversized = [(p, image_width(p)) for p in photos]
+    oversized = [(p, w) for p, w in oversized if w > MAX_IMAGE_WIDTH]
     if args.dry_run:
         if oversized:
-            details = "\n  - ".join(f"{path.name}: {width}px -> {MAX_PHOTO_WIDTH}px" for path, width in oversized)
-            message = f"[dry-run] Would resize {len(oversized)} photo(s):\n  - {details}"
+            details = "\n  - ".join(f"{p.name}: {w}px -> {MAX_IMAGE_WIDTH}px" for p, w in oversized)
+            emit(args, f"[dry-run] Would resize {len(oversized)} photo(s):\n  - {details}", {"wouldResize": [p.name for p, _ in oversized]})
         else:
-            message = f"[dry-run] No photos exceed {MAX_PHOTO_WIDTH}px wide."
-        emit(args, message, {"resized": [], "wouldResize": [path.name for path, _ in oversized]})
+            emit(args, f"[dry-run] No photos exceed {MAX_IMAGE_WIDTH}px wide.", {"wouldResize": []})
         return
-
     pending: list[tuple[Path, Path]] = []
     try:
         for path, _ in oversized:
-            resized = resized_photo_temp(path, MAX_PHOTO_WIDTH)
-            pending.append((path, resized))
-            try:
-                shutil.copystat(path, resized)
-            except OSError as exc:
-                raise CliError(f"Could not preserve file metadata for '{path.name}': {exc}") from exc
-        for original, resized in pending:
-            try:
-                os.replace(resized, original)
-            except OSError as exc:
-                raise CliError(f"Could not replace photo '{original.name}': {exc}") from exc
+            tmp = resized_photo_temp(path, MAX_IMAGE_WIDTH)
+            pending.append((path, tmp))
+            shutil.copystat(path, tmp)
+        for original, tmp in pending:
+            os.replace(tmp, original)
     finally:
-        for _, resized in pending:
-            resized.unlink(missing_ok=True)
-    names = [path.name for path, _ in oversized]
-    message = (
-        f"Resized {len(names)} photo(s) to at most {MAX_PHOTO_WIDTH}px wide: {', '.join(names)}."
-        if names else f"No photos exceed {MAX_PHOTO_WIDTH}px wide."
+        for _, tmp in pending:
+            tmp.unlink(missing_ok=True)
+    names = [p.name for p, _ in oversized]
+    msg = (
+        f"Resized {len(names)} photo(s) to at most {MAX_IMAGE_WIDTH}px wide: {', '.join(names)}."
+        if names else f"No photos exceed {MAX_IMAGE_WIDTH}px wide."
     )
-    emit(args, message, {"resized": names})
+    emit(args, msg, {"resized": names})
 
 
 def cmd_cleanup_photo_duplicates(args: argparse.Namespace) -> None:
@@ -2448,204 +1948,140 @@ def cmd_cleanup_photo_duplicates(args: argparse.Namespace) -> None:
         (p for p in img_dir.iterdir() if p.is_file() and p.suffix.lower() == ".jpg"),
         key=lambda p: p.name.lower(),
     ) if img_dir.is_dir() else []
-    by_stem = {path.stem.lower(): path for path in photos}
-    duplicate_groups: dict[str, list[Path]] = {}
-    for path in photos:
-        match = PHOTO_DUPLICATE_SUFFIX.fullmatch(path.stem)
-        if not match:
-            continue
-        base_stem = match.group("base").lower()
-        if base_stem in by_stem:
-            duplicate_groups.setdefault(base_stem, []).append(path)
+    by_stem = {p.stem.lower(): p for p in photos}
+    groups: dict[str, list[Path]] = {}
+    for p in photos:
+        m = PHOTO_DUPLICATE_SUFFIX.fullmatch(p.stem)
+        if m:
+            base = m.group("base").lower()
+            if base in by_stem:
+                groups.setdefault(base, []).append(p)
 
     removals: set[Path] = set()
     promotions: list[tuple[Path, Path]] = []
-    replaced_full_size: set[Path] = set()
     notes: list[str] = []
-    for base_stem, duplicates in sorted(duplicate_groups.items()):
+    for base_stem, dups in sorted(groups.items()):
         base = by_stem[base_stem]
-        base_width = image_width(base)
-        duplicate_widths = [(path, image_width(path)) for path in duplicates]
-        if base_width <= MAX_PHOTO_WIDTH:
-            for path, width in duplicate_widths:
-                if width > MAX_PHOTO_WIDTH:
-                    removals.add(path)
-                    notes.append(f"{path.name} ({width}px) -> remove; keep {base.name} ({base_width}px)")
+        bw = image_width(base)
+        dw = [(p, image_width(p)) for p in dups]
+        if bw <= MAX_IMAGE_WIDTH:
+            for p, w in dw:
+                if w > MAX_IMAGE_WIDTH:
+                    removals.add(p)
+                    notes.append(f"{p.name} ({w}px) -> remove; keep {base.name} ({bw}px)")
             continue
-
-        resized_copies = [
-            (path, width) for path, width in duplicate_widths if width <= MAX_PHOTO_WIDTH
-        ]
-        if not resized_copies:
+        resized = [(p, w) for p, w in dw if w <= MAX_IMAGE_WIDTH]
+        if not resized:
             continue
-
-        keeper, keeper_width = max(resized_copies, key=lambda item: (item[1], item[0].name.lower()))
+        keeper, kw = max(resized, key=lambda x: (x[1], x[0].name.lower()))
         promotions.append((keeper, base))
-        replaced_full_size.add(base)
-        notes.append(f"{keeper.name} ({keeper_width}px) -> keep as {base.name}")
-        notes.append(f"{base.name} ({base_width}px) -> replace with resized copy")
-        for path, width in duplicate_widths:
-            if path != keeper and width > MAX_PHOTO_WIDTH:
-                removals.add(path)
-                notes.append(f"{path.name} ({width}px) -> remove")
+        notes.append(f"{keeper.name} ({kw}px) -> promote to {base.name} (replacing {bw}px)")
+        for p, w in dw:
+            if p != keeper and w > MAX_IMAGE_WIDTH:
+                removals.add(p)
+                notes.append(f"{p.name} ({w}px) -> remove")
 
     if args.dry_run:
-        message = (
-            "[dry-run] Photo duplicate cleanup:\n  - " + "\n  - ".join(notes)
-            if notes else "[dry-run] No numbered duplicate JPGs have both a resized copy and a full-size copy."
+        msg = (
+            f"[dry-run] Planned {len(promotions)} promotion(s) and {len(removals)} removal(s):\n  - " + "\n  - ".join(notes)
+            if notes else "[dry-run] No eligible full-size duplicate photos found."
         )
-        emit(
-            args,
-            message,
-            {
-                "wouldRemove": sorted(path.name for path in removals),
-                "wouldReplace": sorted(path.name for path in replaced_full_size),
-                "wouldPromote": [{"from": source.name, "to": target.name} for source, target in promotions],
-            },
-        )
+        emit(args, msg, {"notes": notes})
         return
-
-    for source, target in promotions:
-        try:
-            os.replace(source, target)
-        except OSError as exc:
-            raise CliError(f"Could not keep resized photo as '{target.name}': {exc}") from exc
-    for path in sorted(removals, key=lambda item: item.name.lower()):
-        if path.exists():
-            try:
-                path.unlink()
-            except OSError as exc:
-                raise CliError(f"Could not remove full-size duplicate '{path.name}': {exc}") from exc
-
-    removed_names = sorted(path.name for path in removals)
-    replaced_names = sorted(path.name for path in replaced_full_size)
-    message = (
-        "Cleaned up full-size photo duplicates:\n  - " + "\n  - ".join(notes)
-        if notes else "[no changes] No numbered duplicate JPGs have both a resized copy and a full-size copy."
+    for keeper, base in promotions:
+        os.replace(keeper, base)
+    for p in sorted(removals):
+        p.unlink(missing_ok=True)
+    msg = (
+        f"Applied {len(promotions)} promotion(s) and {len(removals)} removal(s):\n  - " + "\n  - ".join(notes)
+        if notes else "No eligible full-size duplicate photos found."
     )
-    emit(
-        args,
-        message,
-        {
-            "removed": removed_names,
-            "replaced": replaced_names,
-            "promoted": [{"from": source.name, "to": target.name} for source, target in promotions],
-        },
-    )
-
-
-def cmd_add_photo(args: argparse.Namespace) -> None:
-    db_dir, _, db = load_db(args.db)
-    ref = resolve_person(db, args.person)
-    src = Path(args.file).expanduser().resolve()
-    if not src.is_file():
-        raise CliError(f"Source image file '{src}' not found.")
-    img_dir = db_dir / "images"
-    dest = img_dir / f"{ref.person['id']}.jpg"
-    if dest.exists() and not args.overwrite:
-        raise CliError(f"Photo '{dest.name}' already exists. Pass --overwrite to replace it.")
-    width = image_width(src)
-    needs_resize = width > MAX_PHOTO_WIDTH
-    if args.dry_run:
-        action = f"resize to {MAX_PHOTO_WIDTH}px wide and save" if needs_resize else "copy"
-        emit(args, f"[dry-run] Would {action} '{src.name}' -> images/{dest.name}")
-        return
-    img_dir.mkdir(parents=True, exist_ok=True)
-    if needs_resize:
-        resized = resized_photo_temp(src, MAX_PHOTO_WIDTH)
-        try:
-            try:
-                shutil.copystat(src, resized)
-            except OSError as exc:
-                raise CliError(f"Could not preserve file metadata for '{src.name}': {exc}") from exc
-            try:
-                os.replace(resized, dest)
-            except OSError as exc:
-                raise CliError(f"Could not save resized photo '{dest.name}': {exc}") from exc
-        finally:
-            resized.unlink(missing_ok=True)
-        note = f" (resized from {width}px to {MAX_PHOTO_WIDTH}px wide)"
-    elif src.resolve() != dest.resolve():
-        shutil.copy2(src, dest)
-        note = ""
-    else:
-        note = ""
-    emit(args, f"Saved photo for '{ref.person.get('name')}' at images/{dest.name}{note}.")
+    emit(args, msg, {"notes": notes})
 
 
 def cmd_rename_id(args: argparse.Namespace) -> None:
-    db_dir, data_path, db = load_db(args.db)
-    ref = resolve_person(db, args.person)
-    old_id = ref.person["id"]
-    new_id = slugify_id(args.new_id)
-    by_person, _, _ = index_db(db)
+    db_dir, data_file, db = load_db(args.db)
+    old_id = resolve_person(db, args.person)
+    new_id = args.new_id.strip()
+    if not SAFE_ID_RE.match(new_id):
+        raise CliError(f"Invalid new ID '{new_id}'. Use letters, digits, '_' or '-' (starting with alphanumeric).")
     if new_id == old_id:
-        emit(args, f"ID is already '{old_id}'.")
+        emit(args, f"ID is already '{old_id}'.", {"oldId": old_id, "newId": new_id})
         return
-    if new_id in by_person:
-        raise CliError(f"ID '{new_id}' is already in use.")
+    if new_id in db["people"]:
+        raise CliError(f"Target ID '{new_id}' already exists.")
 
-    ref.person["id"] = new_id
-    for unit in db.get("people", []):
-        if unit.get("parent") == old_id:
-            unit["parent"] = new_id
-        if isinstance(unit.get("spouse"), dict) and unit["spouse"].get("parent") == old_id:
-            unit["spouse"]["parent"] = new_id
-        if isinstance(unit.get("kids"), list):
-            unit["kids"] = [new_id if k == old_id else k for k in unit["kids"]]
-    for b in db.get("branches", []):
-        if b.get("rootId") == old_id:
-            b["rootId"] = new_id
-    pp = db.get("primaryParents", {})
-    if old_id in pp:
-        pp[new_id] = pp.pop(old_id)
-    for k, v in list(pp.items()):
-        if v == old_id:
-            pp[k] = new_id
+    person = db["people"].pop(old_id)
+    person["id"] = new_id
+    db["people"][new_id] = person
 
+    for m in db["marriages"].values():
+        if m["husbandId"] == old_id:
+            m["husbandId"] = new_id
+        if m["wifeId"] == old_id:
+            m["wifeId"] = new_id
+        m["children"] = [new_id if c == old_id else c for c in m.get("children", [])]
+
+    if old_id in db["husbandWifeOrder"]:
+        db["husbandWifeOrder"][new_id] = db["husbandWifeOrder"].pop(old_id)
+    if old_id in db["wifeMarriageOrder"]:
+        db["wifeMarriageOrder"][new_id] = db["wifeMarriageOrder"].pop(old_id)
+    if old_id in db["daughterStatus"]:
+        db["daughterStatus"][new_id] = db["daughterStatus"].pop(old_id)
+    for br in db["branches"]:
+        if br.get("rootId") == old_id:
+            br["rootId"] = new_id
+            if br.get("id") == f"b_{old_id}":
+                br["id"] = f"b_{new_id}"
+
+    save_db(db_dir, data_file, db, dry_run=args.dry_run)
+
+    img_dir = db_dir / "images"
+    old_img = img_dir / f"{old_id}.jpg"
+    new_img = img_dir / f"{new_id}.jpg"
     img_note = ""
-    old_img = db_dir / "images" / f"{old_id}.jpg"
-    new_img = db_dir / "images" / f"{new_id}.jpg"
-    save_db(db_dir, data_path, db, dry_run=args.dry_run)
-    if old_img.is_file() and not new_img.exists():
-        if not args.dry_run:
-            old_img.rename(new_img)
-        img_note = f" Also renamed images/{old_id}.jpg -> images/{new_id}.jpg."
+    if old_img.is_file():
+        if new_img.exists():
+            img_note = f" (WARNING: '{new_img.name}' already exists; '{old_img.name}' not overwritten)"
+        elif not args.dry_run:
+            os.replace(old_img, new_img)
+            img_note = f" (renamed photo {old_img.name} -> {new_img.name})"
+        else:
+            img_note = f" (would rename photo {old_img.name} -> {new_img.name})"
 
-    prefix = "[dry-run] " if args.dry_run else ""
-    emit(args, f"{prefix}Renamed ID '{old_id}' -> '{new_id}'.{img_note}", {"oldId": old_id, "newId": new_id})
+    prefix = "[dry-run] Would rename" if args.dry_run else "Renamed"
+    emit(args, f"{prefix} ID '{old_id}' -> '{new_id}'{img_note}.", {"oldId": old_id, "newId": new_id})
 
 
 # ---------------------------------------------------------------------------
-# Argument Parser
+# Argument Parser & Entrypoint
 # ---------------------------------------------------------------------------
 
 
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
-        prog="family_tree_cli.py",
-        description="Safe, deterministic CLI for querying and modifying Family Tree data.js.",
+        description="Deterministic CLI for Family Tree v2 data.js (auto-backup, atomic write, validated)."
     )
-    p.add_argument("--db", default=None, help="Path to data directory containing data.js (default: ./db or FAMILY_TREE_DB).")
-    p.add_argument("--dry-run", action="store_true", help="Validate and preview change without writing data.js.")
-    p.add_argument("--json", action="store_true", help="Output structured JSON.")
+    p.add_argument("--db", help="Data folder containing data.js (or <path>/db/data.js).")
+    p.add_argument("--dry-run", action="store_true", help="Validate and preview without writing.")
+    p.add_argument("--json", action="store_true", help="Emit JSON output.")
 
     sub = p.add_subparsers(dest="command", required=True)
 
-    # Read / Query / Validate
-    sp = sub.add_parser("find", help="Search people by name, nickname, or id.")
+    sp = sub.add_parser("find", help="Search people by ID, name, or nickname.")
     sp.add_argument("query")
     sp.set_defaults(func=cmd_find)
 
-    sp = sub.add_parser("show", help="Show full details for one person.")
+    sp = sub.add_parser("show", help="Show full details for a person.")
     sp.add_argument("person")
     sp.set_defaults(func=cmd_show)
 
-    sp = sub.add_parser("kids", help="List a parent's children in birth order.")
+    sp = sub.add_parser("kids", help="List children of a person in birth order.")
     sp.add_argument("parent")
+    sp.add_argument("--marriage")
     sp.set_defaults(func=cmd_kids)
 
-    sp = sub.add_parser("siblings", help="List a person's siblings in birth order.")
+    sp = sub.add_parser("siblings", help="List siblings of a person in birth order.")
     sp.add_argument("person")
     sp.set_defaults(func=cmd_siblings)
 
@@ -2657,192 +2093,211 @@ def build_parser() -> argparse.ArgumentParser:
     sp = sub.add_parser("branches", help="List all branches and root IDs.")
     sp.set_defaults(func=cmd_branches)
 
-    sp = sub.add_parser("stats", help="Show database summary statistics.")
+    sp = sub.add_parser("stats", help="Print database summary counts.")
     sp.set_defaults(func=cmd_stats)
 
-    sp = sub.add_parser("validate", help="Validate database integrity.")
+    sp = sub.add_parser("validate", help="Validate database against v2 schema invariants.")
     sp.set_defaults(func=cmd_validate)
 
-    sp = sub.add_parser("backups", help="List automatic backups.")
+    sp = sub.add_parser("repair", help="Auto-repair marriage order maps, dangling links, and missing branch entries.")
+    sp.set_defaults(func=cmd_repair)
+
+    sp = sub.add_parser("backups", help="List timestamped backups in <db>/backups/.")
     sp.set_defaults(func=cmd_backups)
 
-    sp = sub.add_parser("restore", help="Restore the latest (or specified) backup.")
-    sp.add_argument("--backup", default=None)
+    sp = sub.add_parser("restore", help="Restore the latest (or named) backup.")
+    sp.add_argument("--backup")
     sp.set_defaults(func=cmd_restore)
 
-    # Add relatives
-    sp = sub.add_parser("add-child", help="Add one child (son or daughter) to a parent.")
+    def add_life_flags(parser: argparse.ArgumentParser) -> None:
+        parser.add_argument("--nickname")
+        parser.add_argument("--birth-year")
+        parser.add_argument("--death-year")
+        parser.add_argument("--note")
+        parser.add_argument("--deceased", action="store_true")
+        parser.add_argument("--life", help="Legacy note/status alias (e.g. 'Retired' or 'Expired.2021').")
+        parser.add_argument("--late", action="store_true", help="Legacy alias for --deceased.")
+
+    sp = sub.add_parser("add-child", help="Add a single child to a parent.")
     sp.add_argument("--parent", required=True)
     sp.add_argument("--name", required=True)
-    sp.add_argument("--gender", required=True, help="male/boy/son or female/girl/daughter.")
-    sp.add_argument("--nickname", default=None)
-    sp.add_argument("--life", default=None)
-    sp.add_argument("--late", action="store_true")
-    sp.add_argument("--position", default="end", help="end, start, before:<id>, after:<id>, or index.")
-    sp.add_argument("--spouse-name", default=None)
+    sp.add_argument("--gender", required=True)
+    sp.add_argument("--marriage")
+    sp.add_argument("--position", default="end")
+    sp.add_argument("--spouse-name")
+    add_life_flags(sp)
     sp.set_defaults(func=cmd_add_child)
 
-    sp = sub.add_parser("add-children", help="Add multiple children at once (auto-infers opposite gender for unlisted).")
+    sp = sub.add_parser("add-children", help="Add multiple children with implied opposite gender.")
     sp.add_argument("--parent", required=True)
-    sp.add_argument("--names", required=True, help="Comma or space-separated names, e.g. 'Q,P,S'.")
-    sp.add_argument("--boys", default=None, help="Subset of names that are male (unlisted default to female).")
-    sp.add_argument("--girls", default=None, help="Subset of names that are female (unlisted default to male).")
-    sp.add_argument("--default-gender", default=None, help="Explicit fallback gender for unlisted names.")
+    sp.add_argument("--names", required=True)
+    sp.add_argument("--boys")
+    sp.add_argument("--girls")
+    sp.add_argument("--default-gender")
+    sp.add_argument("--marriage")
+    sp.add_argument("--spouse-name")
     sp.set_defaults(func=cmd_add_children)
 
-    sp = sub.add_parser("add-spouse", help="Add a spouse (husband or wife) to an unmarried person.")
+    sp = sub.add_parser("add-spouse", help="Add or fill a spouse for a person.")
     sp.add_argument("--person", required=True)
     sp.add_argument("--name", required=True)
-    sp.add_argument("--gender", default=None)
-    sp.add_argument("--nickname", default=None)
-    sp.add_argument("--life", default=None)
-    sp.add_argument("--late", action="store_true")
+    sp.add_argument("--gender")
+    sp.add_argument("--year")
+    sp.add_argument("--new-marriage", action="store_true", help="Always create a new marriage even if an anonymous spouse exists.")
+    add_life_flags(sp)
     sp.set_defaults(func=cmd_add_spouse)
 
-    sp = sub.add_parser("add-parent", help="Add or fill in a person's parent (father/mother).")
+    sp = sub.add_parser("add-parent", help="Add or fill a person's father or mother.")
     sp.add_argument("--person", required=True)
     sp.add_argument("--name", required=True)
-    sp.add_argument("--role", default="parent", help="father, mother, or parent.")
-    sp.add_argument("--gender", default=None)
-    sp.add_argument("--nickname", default=None)
-    sp.add_argument("--life", default=None)
-    sp.add_argument("--late", action="store_true")
+    sp.add_argument("--role", choices=["father", "mother"], required=True)
+    sp.add_argument("--gender")
+    add_life_flags(sp)
     sp.set_defaults(func=cmd_add_parent)
 
-    sp = sub.add_parser("add-inlaw", help="Add mother-in-law, father-in-law, brother-in-law, sister-in-law, son-in-law, or daughter-in-law.")
+    sp = sub.add_parser("add-inlaw", help="Add an in-law relative.")
     sp.add_argument("--person", required=True)
-    sp.add_argument("--relation", required=True)
+    sp.add_argument(
+        "--relation",
+        choices=["mother-in-law", "father-in-law", "brother-in-law", "sister-in-law", "son-in-law", "daughter-in-law"],
+        required=True,
+    )
     sp.add_argument("--name", required=True)
-    sp.add_argument("--nickname", default=None)
-    sp.add_argument("--life", default=None)
-    sp.add_argument("--late", action="store_true")
+    sp.add_argument("--marriage")
+    add_life_flags(sp)
     sp.set_defaults(func=cmd_add_inlaw)
 
-    sp = sub.add_parser("add-sibling", help="Add a sibling (creates virtual unnamed parents if none exist).")
+    sp = sub.add_parser("add-sibling", help="Add a sibling (auto-creates unnamed parents if missing).")
     sp.add_argument("--person", required=True)
     sp.add_argument("--name", required=True)
-    sp.add_argument("--gender", required=True, help="male/brother or female/sister.")
-    sp.add_argument("--nickname", default=None)
-    sp.add_argument("--life", default=None)
-    sp.add_argument("--late", action="store_true")
-    sp.add_argument("--elder", action="store_true", help="Place immediately before --person.")
-    sp.add_argument("--younger", action="store_true", help="Place immediately after --person.")
-    sp.add_argument("--position", default="end")
-    sp.add_argument("--spouse-name", default=None)
+    sp.add_argument("--gender", required=True)
+    sp.add_argument("--elder", action="store_true")
+    sp.add_argument("--younger", action="store_true")
+    sp.add_argument("--position")
+    sp.add_argument("--spouse-name")
+    add_life_flags(sp)
     sp.set_defaults(func=cmd_add_sibling)
 
-    sp = sub.add_parser("add-aunt-uncle", help="Add an aunt or uncle (creates virtual unnamed parents/grandparents if needed).")
+    sp = sub.add_parser("add-aunt-uncle", help="Add an aunt or uncle (auto-creates unnamed parents/grandparents if missing).")
     sp.add_argument("--person", required=True)
     sp.add_argument("--name", required=True)
-    sp.add_argument("--gender", required=True, help="female/aunt or male/uncle.")
-    sp.add_argument("--side", default="", help="Optional: paternal or maternal.")
-    sp.add_argument("--nickname", default=None)
-    sp.add_argument("--life", default=None)
-    sp.add_argument("--late", action="store_true")
+    sp.add_argument("--gender", required=True)
+    sp.add_argument("--side", choices=["paternal", "maternal"])
+    add_life_flags(sp)
     sp.set_defaults(func=cmd_add_aunt_uncle)
 
-    sp = sub.add_parser("add-root", help="Add a standalone root ancestor / new branch.")
+    sp = sub.add_parser("add-root", help="Add a new standalone branch root person.")
     sp.add_argument("--name", required=True)
-    sp.add_argument("--gender", default="Male")
-    sp.add_argument("--branch-label", default=None)
-    sp.add_argument("--nickname", default=None)
-    sp.add_argument("--life", default=None)
-    sp.add_argument("--late", action="store_true")
-    sp.add_argument("--spouse-name", default=None)
+    sp.add_argument("--gender", required=True)
+    sp.add_argument("--branch-label")
+    sp.add_argument("--spouse-name")
+    add_life_flags(sp)
     sp.set_defaults(func=cmd_add_root)
 
-    # Update / Deceased / Move / Remove
     sp = sub.add_parser("update", help="Update a person's fields.")
     sp.add_argument("person")
-    sp.add_argument("--name", default=None)
-    sp.add_argument("--surname", default=None, help="Set or replace last name only.")
-    sp.add_argument("--nickname", default=None)
+    sp.add_argument("--name")
+    sp.add_argument("--surname")
+    sp.add_argument("--nickname")
     sp.add_argument("--clear-nickname", action="store_true")
-    sp.add_argument("--life", default=None)
+    sp.add_argument("--birth-year")
+    sp.add_argument("--death-year")
+    sp.add_argument("--note")
+    sp.add_argument("--clear-note", action="store_true")
+    sp.add_argument("--life")
     sp.add_argument("--clear-life", action="store_true")
-    sp.add_argument("--gender", default=None)
-    sp.add_argument("--late", default=None, help="true or false.")
+    sp.add_argument("--gender")
+    sp.add_argument("--deceased")
+    sp.add_argument("--late")
     sp.set_defaults(func=cmd_update)
 
-    sp = sub.add_parser("mark-deceased", help="Mark a person as deceased with year, date, relative date, or age.")
+    sp = sub.add_parser("mark-deceased", help="Mark a person deceased by year, date, relative date, or age.")
     sp.add_argument("person")
-    sp.add_argument("--year", default=None, help="4-digit year, e.g. 2021.")
-    sp.add_argument("--date", default=None, help="ISO date YYYY-MM-DD.")
-    sp.add_argument("--relative", default=None, help="today, yesterday, '2 days ago', 'last year', etc.")
-    sp.add_argument("--age", type=int, default=None, help="Age at death, e.g. 78 -> Expired.78yo.")
-    sp.add_argument("--note", default=None, help="Custom note.")
+    grp = sp.add_mutually_exclusive_group()
+    grp.add_argument("--year")
+    grp.add_argument("--date")
+    grp.add_argument("--relative")
+    grp.add_argument("--age", type=int)
+    sp.add_argument("--note")
     sp.set_defaults(func=cmd_mark_deceased)
 
-    sp = sub.add_parser("set-kids-order", help="Set exact birth order of a parent's children.")
+    sp = sub.add_parser("set-status", help="Set/clear a daughter or placeholder status badge (<=10 chars).")
+    sp.add_argument("--person")
+    sp.add_argument("--marriage")
+    sp.add_argument("--label", default="")
+    sp.set_defaults(func=cmd_set_status)
+
+    sp = sub.add_parser("set-parents", help="Move a person under a parent marriage.")
+    sp.add_argument("--person", required=True)
     sp.add_argument("--parent", required=True)
-    sp.add_argument("--order", required=True, help="Ordered list, e.g. 'R,B,H,K' or 'R -> B -> H -> K'.")
-    sp.add_argument("--strict", action="store_true", help="Error if any existing child is omitted.")
+    sp.add_argument("--marriage")
+    sp.add_argument("--primary", action="store_true", help="Ignored in v2 (kept for compatibility).")
+    sp.set_defaults(func=cmd_set_parents)
+
+    sp = sub.add_parser("remove", help="Remove a person safely.")
+    sp.add_argument("person")
+    sp.add_argument("--force", action="store_true")
+    sp.set_defaults(func=cmd_remove)
+
+    sp = sub.add_parser("set-kids-order", help="Set exact birth order of a parent marriage's children.")
+    sp.add_argument("--parent", required=True)
+    sp.add_argument("--order", required=True)
+    sp.add_argument("--marriage")
+    sp.add_argument("--strict", action="store_true")
     sp.set_defaults(func=cmd_set_kids_order)
 
-    sp = sub.add_parser("place-kid", help="Move one sibling relative to another or to an exact position.")
-    sp.add_argument("--person", default=None)
-    sp.add_argument("--elder", default=None, help="Alias for --person (use with --younger).")
-    sp.add_argument("--younger", default=None, help="Alias for --before (use with --elder).")
-    sp.add_argument("--before", default=None)
-    sp.add_argument("--after", default=None)
+    sp = sub.add_parser("place-kid", help="Move one child relative to siblings.")
+    sp.add_argument("--person")
+    sp.add_argument("--elder")
+    sp.add_argument("--younger")
+    sp.add_argument("--before")
+    sp.add_argument("--after")
     sp.add_argument("--first", action="store_true")
     sp.add_argument("--last", action="store_true")
-    sp.add_argument("--index", type=int, default=None)
+    sp.add_argument("--index", type=int)
     sp.set_defaults(func=cmd_place_kid)
 
-    sp = sub.add_parser("swap-kids", help="Swap the positions of two siblings.")
+    sp = sub.add_parser("swap-kids", help="Swap two siblings in birth order.")
     sp.add_argument("--a", required=True)
     sp.add_argument("--b", required=True)
     sp.set_defaults(func=cmd_swap_kids)
 
-    sp = sub.add_parser("reverse-kids", help="Reverse the birth order of a parent's children.")
+    sp = sub.add_parser("reverse-kids", help="Reverse children birth order.")
     sp.add_argument("--parent", required=True)
+    sp.add_argument("--marriage")
     sp.set_defaults(func=cmd_reverse_kids)
+
+    sp = sub.add_parser("reorder-marriages", help="Reorder serial marriages for a person.")
+    sp.add_argument("--person", required=True)
+    sp.add_argument("--order", required=True)
+    sp.set_defaults(func=cmd_reorder_marriages)
 
     sp = sub.add_parser("rename-branch", help="Rename a branch label.")
     sp.add_argument("--branch", required=True)
     sp.add_argument("--label", required=True)
     sp.set_defaults(func=cmd_rename_branch)
 
-    sp = sub.add_parser("set-primary-parent", help="Choose which parent anchors a couple in the tree layout.")
-    sp.add_argument("--person", required=True)
-    sp.add_argument("--parent", required=True)
-    sp.set_defaults(func=cmd_set_primary_parent)
+    sp = sub.add_parser("set-branch-gen", help="Pin a branch root generation (or 'auto').")
+    sp.add_argument("--branch", required=True)
+    sp.add_argument("--pinned-gen", required=True)
+    sp.set_defaults(func=cmd_set_branch_gen)
 
-    sp = sub.add_parser("set-parents", help="Move a person to a different parent unit.")
-    sp.add_argument("--person", required=True)
-    sp.add_argument("--parent", required=True)
-    sp.add_argument("--primary", action="store_true")
-    sp.set_defaults(func=cmd_set_parents)
-
-    sp = sub.add_parser("remove", help="Safely remove a person from the tree.")
-    sp.add_argument("person")
-    sp.add_argument("--force", action="store_true")
-    sp.set_defaults(func=cmd_remove)
-
-    sp = sub.add_parser("repair", help="Repair asymmetric/dangling links and add missing branch entries.")
-    sp.set_defaults(func=cmd_repair)
-
-    # Photos & IDs
-    sp = sub.add_parser("check-photos", help="Report missing and orphaned JPG files in images/.")
+    sp = sub.add_parser("check-photos", help="Audit missing and orphaned JPG portraits.")
     sp.set_defaults(func=cmd_check_photos)
 
-    sp = sub.add_parser("resize-photos", help="Resize JPG photos wider than 480px in images/.")
-    sp.set_defaults(func=cmd_resize_photos)
-
-    sp = sub.add_parser(
-        "cleanup-photo-duplicates",
-        help="Remove numbered full-size JPG duplicates when a <=480px copy exists.",
-    )
-    sp.set_defaults(func=cmd_cleanup_photo_duplicates)
-
-    sp = sub.add_parser("add-photo", help="Add a JPG image, resizing it if wider than 480px.")
+    sp = sub.add_parser("add-photo", help="Import and resize a JPG portrait (max 480px wide).")
     sp.add_argument("--person", required=True)
     sp.add_argument("--file", required=True)
     sp.add_argument("--overwrite", action="store_true")
     sp.set_defaults(func=cmd_add_photo)
 
-    sp = sub.add_parser("rename-id", help="Rename a person's ID everywhere (and rename their JPG if present).")
+    sp = sub.add_parser("resize-photos", help="Resize oversized JPG photos in place to max 480px wide.")
+    sp.set_defaults(func=cmd_resize_photos)
+
+    sp = sub.add_parser("cleanup-photo-duplicates", help="Clean up verified numbered full-size duplicate JPGs.")
+    sp.set_defaults(func=cmd_cleanup_photo_duplicates)
+
+    sp = sub.add_parser("rename-id", help="Rename a person ID across all v2 tables and portrait filename.")
     sp.add_argument("--person", required=True)
     sp.add_argument("--new-id", required=True)
     sp.set_defaults(func=cmd_rename_id)
