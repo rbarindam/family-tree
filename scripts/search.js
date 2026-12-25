@@ -1,7 +1,8 @@
 /* ============================================================================
- * FamilyTree Search Widget
+ * FamilyTree v2 Search Widget
  * Reusable ranked search dropdown with keyboard navigation (/, Ctrl+Shift+F,
- * Escape, ArrowUp, ArrowDown, Enter).
+ * Escape, ArrowUp, ArrowDown, Enter), ৺ deceased prefix, gray nicknames,
+ * and dynamic graph swapping after edits.
  * ============================================================================ */
 
 window.FamilySearch = (function() {
@@ -12,15 +13,22 @@ window.FamilySearch = (function() {
             input,
             clearBtn,
             dropdown,
-            graph,
-            onSelect,
             limit = 12,
             enableGlobalHotkey = false,
-            selectOnBlur = false
+            selectOnBlur = false,
+            onSelect
         } = opts;
 
+        let graph = opts.graph;
         let activeIndex = -1;
         let currentResults = [];
+
+        function setGraph(nextGraph) {
+            graph = nextGraph;
+            if (input.value.trim().length >= 1 && dropdown.children.length > 0) {
+                render(input.value);
+            }
+        }
 
         function setActive(index) {
             const buttons = dropdown.querySelectorAll('.search-option');
@@ -29,9 +37,7 @@ window.FamilySearch = (function() {
                 return;
             }
             activeIndex = (index + buttons.length) % buttons.length;
-            buttons.forEach((btn, i) => {
-                btn.classList.toggle('is-active', i === activeIndex);
-            });
+            buttons.forEach((btn, i) => btn.classList.toggle('is-active', i === activeIndex));
             buttons[activeIndex].scrollIntoView({ block: 'nearest' });
         }
 
@@ -43,7 +49,7 @@ window.FamilySearch = (function() {
 
         function render(query) {
             const trimmed = query.trim();
-            if (trimmed.length < 1) {
+            if (trimmed.length < 1 || !graph) {
                 close();
                 return;
             }
@@ -69,17 +75,19 @@ window.FamilySearch = (function() {
 
                 const av = document.createElement('span');
                 av.className = 'search-option-avatar avatar-box';
-                window.FamilyGraph.applyAvatar(av, person);
+                window.FamilyGraph.applyAvatar(av, person, person.image);
 
                 const text = document.createElement('span');
                 text.className = 'search-option-text';
 
+                const hasReal = !!String(person.name || '').trim();
                 const name = document.createElement('span');
                 name.className = 'search-option-name';
-                name.textContent = window.FamilyGraph.displayName(person);
+                if (!hasReal) name.style.color = 'var(--card-nick)';
+                name.textContent = window.FamilyGraph.displayName(person, true);
                 text.appendChild(name);
 
-                if (person.nickname) {
+                if (hasReal && person.nickname) {
                     const nick = document.createElement('span');
                     nick.className = 'search-option-nick';
                     nick.textContent = person.nickname;
@@ -89,26 +97,17 @@ window.FamilySearch = (function() {
                 btn.appendChild(av);
                 btn.appendChild(text);
 
-                if (person.late) {
+                const years = window.FamilyGraph.formatYears(person);
+                if (years) {
                     const badge = document.createElement('span');
                     badge.className = 'search-option-badge';
-                    badge.textContent = 'Late';
+                    badge.textContent = years;
                     btn.appendChild(badge);
                 }
 
-                btn.addEventListener('mousedown', (e) => {
-                    // Prevent input blur before click registers
-                    e.preventDefault();
-                });
-
-                btn.addEventListener('click', () => {
-                    choose(person);
-                });
-
-                btn.addEventListener('mouseenter', () => {
-                    setActive(idx);
-                });
-
+                btn.addEventListener('mousedown', (e) => e.preventDefault());
+                btn.addEventListener('click', () => choose(person));
+                btn.addEventListener('mouseenter', () => setActive(idx));
                 dropdown.appendChild(btn);
             });
 
@@ -131,15 +130,11 @@ window.FamilySearch = (function() {
         }
 
         input.addEventListener('input', () => render(input.value));
-
         input.addEventListener('focus', () => {
             if (input.value.trim().length >= 1) render(input.value);
         });
-
         input.addEventListener('blur', () => {
-            if (!selectOnBlur) {
-                setTimeout(() => close(), 120);
-            }
+            if (!selectOnBlur) setTimeout(() => close(), 120);
         });
 
         input.addEventListener('keydown', (e) => {
@@ -175,7 +170,7 @@ window.FamilySearch = (function() {
                 const tag = (document.activeElement && document.activeElement.tagName) || '';
                 const typing = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT';
                 if ((e.ctrlKey && e.shiftKey && (e.key === 'F' || e.key === 'f')) || (!typing && e.key === '/')) {
-                    if (input.offsetParent === null) return; // hidden view
+                    if (input.offsetParent === null) return;
                     e.preventDefault();
                     input.focus();
                     input.select();
@@ -183,7 +178,7 @@ window.FamilySearch = (function() {
             });
         }
 
-        return { close, focus: () => input.focus(), clear: () => { input.value = ''; close(); } };
+        return { setGraph, close, focus: () => input.focus(), clear: () => { input.value = ''; close(); } };
     }
 
     return { create };

@@ -1,7 +1,8 @@
 /* ============================================================================
- * FamilyTree Graph, Layout & Pathfinding Engine
- * Pure vanilla JS — zero prototype mutations, zero external dependencies.
- * Works identically on file:// and any static host.
+ * FamilyTree v2 Graph, Serial-Monogamy Layout & Pathfinding Engine
+ * Pure vanilla JS — individual blocks, 2-sub-column generation layout,
+ * married-daughter footprints, remarried-wife placeholders, recursive
+ * yellow/red highlighting, and BFS shortest pathfinder.
  * ============================================================================ */
 
 window.FamilyGraph = (function() {
@@ -13,95 +14,63 @@ window.FamilyGraph = (function() {
         HUSBAND: '#ff9f82',
         WIFE: '#ff8fc3',
         SON: '#85bbf8',
-        DAUGHTER: '#de8af3'
+        DAUGHTER: '#de8af3',
+        CHILD: '#cf9033'
     };
 
-    const ROMAN = ['I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X', 'XI', 'XII'];
+    const ROMAN = ['I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X', 'XI', 'XII', 'XIII', 'XIV', 'XV'];
 
-    const CARD_SINGLE_W = 162;
-    const CARD_COUPLE_W = 294;
-    const CARD_H = 48;
-    const COL_GAP = 50;
-    const ROW_GAP = 7;
-    const BRANCH_GAP = 20;
-    const PAD_LEFT = 36;
-    const PAD_RIGHT = 56;
-    const PAD_TOP = 58;
-    const PAD_BOTTOM = 64;
+    // Geometry constants
+    const BLOCK_W = 152;
+    const BLOCK_H = 48;
+    const SPOUSE_GAP = 26;
+    const GEN_COL_W = BLOCK_W * 2 + SPOUSE_GAP; // 330px: left sub-col + spouse gap + right sub-col
+    const COL_GAP = 66;
+    const ROW_GAP = 9;
+    const WIFE_GAP = 16;
+    const BRANCH_GAP = 26;
+    const PAD_LEFT = 48;
+    const PAD_RIGHT = 64;
+    const PAD_TOP = 64;
+    const PAD_BOTTOM = 76;
 
     const imageStateCache = new Map();
 
-    const CALLING_BY_GENDER = { Male: 'his', Female: 'her' };
-    const FLIP_GENDER = { Male: 'Female', Female: 'Male' };
+    function clearImageCache(personId) {
+        if (!personId) {
+            imageStateCache.clear();
+            return;
+        }
+        for (const key of imageStateCache.keys()) {
+            if (key.includes(`/${personId}.jpg`)) {
+                imageStateCache.delete(key);
+            }
+        }
+    }
 
     function colorForId(id) {
         let hash = 0;
-        for (let i = 0; i < id.length; i++) {
-            hash = ((hash << 5) - hash) + id.charCodeAt(i);
+        const s = String(id || 'x');
+        for (let i = 0; i < s.length; i++) {
+            hash = ((hash << 5) - hash) + s.charCodeAt(i);
             hash |= 0;
         }
         const hue = Math.abs(hash) % 360;
-        const sat = 32 + (Math.abs(hash >> 8) % 19);
-        const light = 30 + (Math.abs(hash >> 16) % 16);
+        const sat = 30 + (Math.abs(hash >> 8) % 18);
+        const light = 28 + (Math.abs(hash >> 16) % 14);
         return `hsl(${hue}, ${sat}%, ${light}%)`;
     }
 
-    function normalizePeople(rawPeople, imageDir) {
-        const seenIds = new Set();
-        const duplicates = [];
+    function genderBgColor(gender) {
+        if (gender === 'M') return '#234469';
+        if (gender === 'F') return '#542561';
+        return '#593d16';
+    }
 
-        const enrich = (raw, gender) => {
-            if (seenIds.has(raw.id)) duplicates.push(raw.id);
-            else seenIds.add(raw.id);
-
-            const copy = { ...raw };
-            copy.gender = gender;
-            copy.calling = CALLING_BY_GENDER[gender];
-            copy.color = colorForId(raw.id);
-            copy.image = imageDir ? `${imageDir}/${raw.id}.jpg` : '';
-
-            if (copy.late) {
-                if (!copy.life) copy.life = 'Expired';
-                else if (!/Exp/i.test(copy.life) && !/\d{4}-\d{2,4}/.test(copy.life)) copy.life += ', Expired';
-            }
-            return copy;
-        };
-
-        const normalized = rawPeople.map(raw => {
-            const primaryGender = raw.gender || 'Male';
-            const unit = enrich(raw, primaryGender);
-            unit.kids = Array.isArray(raw.kids) ? [...raw.kids] : [];
-            if (raw.spouse) {
-                unit.spouse = enrich(raw.spouse, FLIP_GENDER[primaryGender]);
-            }
-            return unit;
-        });
-
-        if (duplicates.length) {
-            console.error('Duplicate IDs found in FAMILY_DB:', duplicates);
-            if (typeof alert === 'function') {
-                setTimeout(() => alert('Duplicate IDs found.\nCheck logs for details.'), 300);
-            }
-        }
-
-        // Strip dangling parent/kid references while logging them for easier database upkeep.
-        normalized.forEach(unit => {
-            if (unit.parent && !seenIds.has(unit.parent)) {
-                console.warn(`Unknown parent "${unit.parent}" on "${unit.id}"`);
-                unit.parent = '';
-            }
-            if (unit.spouse && unit.spouse.parent && !seenIds.has(unit.spouse.parent)) {
-                console.warn(`Unknown parent "${unit.spouse.parent}" on "${unit.spouse.id}"`);
-                unit.spouse.parent = '';
-            }
-            unit.kids = unit.kids.filter(kidId => {
-                if (seenIds.has(kidId)) return true;
-                console.warn(`Unknown kid "${kidId}" on "${unit.id}"`);
-                return false;
-            });
-        });
-
-        return normalized;
+    function genderClass(gender) {
+        if (gender === 'M') return 'male';
+        if (gender === 'F') return 'female';
+        return 'unknown';
     }
 
     function escapeHtml(value) {
@@ -113,447 +82,747 @@ window.FamilyGraph = (function() {
             .replace(/'/g, '&#39;');
     }
 
-    function toInitials(name) {
-        const cleaned = String(name || '?').replace(/^Lt\.\s+/i, '').trim();
+    function isAnonymous(person) {
+        if (!person) return true;
+        return !String(person.name || '').trim() && !String(person.nickname || '').trim();
+    }
+
+    function primaryName(person) {
+        if (!person) return '';
+        const real = String(person.name || '').trim();
+        if (real) return real;
+        return String(person.nickname || '').trim();
+    }
+
+    function displayName(person, includeHaloPrefix = true) {
+        if (!person) return '';
+        const base = primaryName(person);
+        if (!base) return '';
+        return includeHaloPrefix && person.deceased ? `৺ ${base}` : base;
+    }
+
+    function formatYears(person) {
+        if (!person) return '';
+        const b = String(person.birthYear || '').trim();
+        const d = String(person.deathYear || '').trim(); // NEVER emit 'X'
+        if (b && d) return `${b}–${d}`;
+        if (b) return `b. ${b}`;
+        if (d) return `d. ${d}`;
+        return '';
+    }
+
+    function toInitials(person) {
+        const cleaned = primaryName(person).replace(/^(?:Lt\.\s+|৺\s*)/i, '').trim();
         if (!cleaned) return '?';
         const parts = cleaned.split(/\s+/);
         if (parts.length > 2) parts.splice(1, parts.length - 2);
         return parts.map(p => (p[0] || '').toUpperCase()).join('');
     }
 
-    function applyAvatar(el, person) {
+    function applyAvatar(el, person, imageUrlOverride) {
         if (!el || !person) return;
-        el.style.backgroundColor = person.color || '#555';
-        if (!person.image) {
+        const imgUrl = imageUrlOverride !== undefined ? imageUrlOverride : (person.image || '');
+        el.style.backgroundColor = genderBgColor(person.gender);
+        el.classList.toggle('is-deceased', !!person.deceased);
+
+        if (!imgUrl) {
             el.style.backgroundImage = '';
-            el.setAttribute('data-initials', toInitials(person.name));
+            el.setAttribute('data-initials', toInitials(person));
             return;
         }
-        const cached = imageStateCache.get(person.image);
+        const cached = imageStateCache.get(imgUrl);
         if (cached === 'ok') {
-            el.style.backgroundImage = `url("${person.image}")`;
+            el.style.backgroundImage = `url("${imgUrl}")`;
             el.removeAttribute('data-initials');
             return;
         }
         if (cached === 'err') {
             el.style.backgroundImage = '';
-            el.setAttribute('data-initials', toInitials(person.name));
+            el.setAttribute('data-initials', toInitials(person));
             return;
         }
-        // Show initials immediately as placeholder while image loads so overview stays vibrant.
-        el.setAttribute('data-initials', toInitials(person.name));
+        el.setAttribute('data-initials', toInitials(person));
         const img = new Image();
         img.onload = () => {
-            imageStateCache.set(person.image, 'ok');
-            el.style.backgroundImage = `url("${person.image}")`;
+            imageStateCache.set(imgUrl, 'ok');
+            el.style.backgroundImage = `url("${imgUrl}")`;
             el.removeAttribute('data-initials');
         };
         img.onerror = () => {
-            imageStateCache.set(person.image, 'err');
+            imageStateCache.set(imgUrl, 'err');
             el.style.backgroundImage = '';
-            el.setAttribute('data-initials', toInitials(person.name));
+            el.setAttribute('data-initials', toInitials(person));
         };
-        img.src = person.image;
+        img.src = imgUrl;
     }
 
-    function displayName(person) {
-        return person.late ? `Lt. ${person.name}` : person.name;
+    function getOrderedIds(listed, fallbackIds) {
+        const out = [];
+        const seen = new Set();
+        for (const id of listed || []) {
+            if (fallbackIds.has(id) && !seen.has(id)) {
+                out.push(id);
+                seen.add(id);
+            }
+        }
+        for (const id of fallbackIds) {
+            if (!seen.has(id)) out.push(id);
+        }
+        return out;
     }
 
-    function buildGraph(dbInput) {
-        const db = Array.isArray(dbInput) ? { people: dbInput } : (dbInput || {});
-        const imageDir = db.useImages === false ? '' : (db.imageDir === undefined ? 'db/images' : (db.imageDir || ''));
-        const branches = Array.isArray(db.branches) ? db.branches : [];
-        const branchLabels = new Map(branches.map(b => [b.rootId, b.label]));
-        const branchOrder = branches.map(b => b.rootId);
-        const primaryParents = db.primaryParents || {};
+    function buildGraph(db, getImageUrlFn) {
+        const peopleMap = db.people || {};
+        const marriagesMap = db.marriages || {};
+        const branchesList = Array.isArray(db.branches) ? db.branches : [];
+        const daughterStatusMap = db.daughterStatus || {};
+        const hOrderMap = db.husbandWifeOrder || {};
+        const wOrderMap = db.wifeMarriageOrder || {};
 
-        const peopleList = normalizePeople(db.people || [], imageDir);
-        const byUnitId = new Map();
+        const resolveImage = (pid) => {
+            if (typeof getImageUrlFn === 'function') return getImageUrlFn(pid);
+            if (db.useImages === false) return '';
+            const dir = db.imageDir === undefined ? 'db/images' : (db.imageDir || '');
+            return dir ? `${dir}/${pid}.jpg` : '';
+        };
+
+        // Enriched people lookup
         const byPersonId = new Map();
-        const unitIdOf = new Map();
         const allPeople = [];
+        for (const raw of Object.values(peopleMap)) {
+            const p = {
+                ...raw,
+                image: resolveImage(raw.id),
+                color: colorForId(raw.id),
+                isAnon: isAnonymous(raw)
+            };
+            byPersonId.set(p.id, p);
+            allPeople.push(p);
+        }
 
-        peopleList.forEach(unit => {
-            byUnitId.set(unit.id, unit);
-            byPersonId.set(unit.id, unit);
-            unitIdOf.set(unit.id, unit.id);
-            allPeople.push(unit);
-            if (unit.spouse) {
-                byPersonId.set(unit.spouse.id, unit.spouse);
-                unitIdOf.set(unit.spouse.id, unit.id);
-                allPeople.push(unit.spouse);
-            }
-        });
+        // Index marriages per husband and wife in strict order
+        const rawHSet = new Map();
+        const rawWSet = new Map();
+        const parentMarriageOf = new Map(); // childId -> marriageId
+        const marriageById = new Map();
 
-        const getUnitId = (id) => (id && unitIdOf.has(id) ? unitIdOf.get(id) : null);
-
-        // Build couple-unit DAG edges
-        const parentUnits = new Map();
-        const childUnits = new Map();
-        const parentEdgeRefs = new Map(); // childUnit -> [{ fromUnit, childPersonId, calling }]
-        const edges = [];
-
-        peopleList.forEach(unit => {
-            parentUnits.set(unit.id, []);
-            childUnits.set(unit.id, []);
-            parentEdgeRefs.set(unit.id, []);
-        });
-
-        const addParentLink = (childUnitId, parentRawId, childPerson) => {
-            const pUnitId = getUnitId(parentRawId);
-            if (!pUnitId || pUnitId === childUnitId) return;
-            const list = parentUnits.get(childUnitId);
-            if (!list.includes(pUnitId)) {
-                list.push(pUnitId);
-                childUnits.get(pUnitId).push(childUnitId);
-            }
-            parentEdgeRefs.get(childUnitId).push({
-                fromUnit: pUnitId,
-                toUnit: childUnitId,
-                childPersonId: childPerson.id,
-                calling: childPerson.calling || 'neutral'
-            });
-        };
-
-        peopleList.forEach(unit => {
-            if (unit.parent) addParentLink(unit.id, unit.parent, unit);
-            if (unit.spouse && unit.spouse.parent) addParentLink(unit.id, unit.spouse.parent, unit.spouse);
-        });
-
-        // Also infer any one-way parent.kids references if missing back-pointers.
-        peopleList.forEach(unit => {
-            (unit.kids || []).forEach(kidId => {
-                const kUnitId = getUnitId(kidId);
-                if (!kUnitId || kUnitId === unit.id) return;
-                if (!parentUnits.get(kUnitId).includes(unit.id)) {
-                    const person = byPersonId.get(kidId) || byUnitId.get(kUnitId);
-                    addParentLink(kUnitId, unit.id, person);
+        for (const m of Object.values(marriagesMap)) {
+            if (!byPersonId.has(m.husbandId) || !byPersonId.has(m.wifeId)) continue;
+            marriageById.set(m.id, m);
+            if (!rawHSet.has(m.husbandId)) rawHSet.set(m.husbandId, new Set());
+            rawHSet.get(m.husbandId).add(m.id);
+            if (!rawWSet.has(m.wifeId)) rawWSet.set(m.wifeId, new Set());
+            rawWSet.get(m.wifeId).add(m.id);
+            for (const cid of m.children || []) {
+                if (byPersonId.has(cid) && !parentMarriageOf.has(cid)) {
+                    parentMarriageOf.set(cid, m.id);
                 }
-            });
-        });
+            }
+        }
 
-        // Build individual-level adjacency for shortest-path Family Link finder.
+        const husbandMarriages = new Map(); // hid -> [mid...]
+        const wifeMarriages = new Map();    // wid -> [mid...]
+        const lastMarriageOfWife = new Map(); // wid -> mid
+
+        for (const [hid, set] of rawHSet.entries()) {
+            husbandMarriages.set(hid, getOrderedIds(hOrderMap[hid], set));
+        }
+        for (const [wid, set] of rawWSet.entries()) {
+            const ordered = getOrderedIds(wOrderMap[wid], set);
+            wifeMarriages.set(wid, ordered);
+            if (ordered.length) lastMarriageOfWife.set(wid, ordered[ordered.length - 1]);
+        }
+
+        // Build adjacency for shortest-path Find Link
         const adj = new Map();
         allPeople.forEach(p => adj.set(p.id, []));
-
-        const pushAdj = (fromId, toId, relation) => {
+        const pushAdj = (fromId, toId, relation, meta = null) => {
             if (!fromId || !toId || fromId === toId || !adj.has(fromId) || !adj.has(toId)) return;
             const list = adj.get(fromId);
-            if (!list.some(item => item.id === toId)) {
-                list.push({ id: toId, relation });
+            if (!list.some(it => it.id === toId)) {
+                list.push({ id: toId, relation, meta });
             }
         };
-
-        peopleList.forEach(unit => {
-            // Spouse relation
-            if (unit.spouse) {
-                pushAdj(unit.id, unit.spouse.id, unit.spouse.gender === 'Male' ? 'HUSBAND' : 'WIFE');
-                pushAdj(unit.spouse.id, unit.id, unit.gender === 'Male' ? 'HUSBAND' : 'WIFE');
+        for (const m of marriageById.values()) {
+            const h = byPersonId.get(m.husbandId);
+            const w = byPersonId.get(m.wifeId);
+            pushAdj(h.id, w.id, 'WIFE', { type: 'marriage', marriageId: m.id });
+            pushAdj(w.id, h.id, 'HUSBAND', { type: 'marriage', marriageId: m.id });
+            for (const cid of m.children || []) {
+                const c = byPersonId.get(cid);
+                if (!c) continue;
+                const kidRel = c.gender === 'M' ? 'SON' : (c.gender === 'F' ? 'DAUGHTER' : 'CHILD');
+                pushAdj(h.id, c.id, kidRel, { type: 'child', marriageId: m.id });
+                pushAdj(c.id, h.id, 'FATHER', { type: 'child', marriageId: m.id });
+                pushAdj(w.id, c.id, kidRel, { type: 'child', marriageId: m.id });
+                pushAdj(c.id, w.id, 'MOTHER', { type: 'child', marriageId: m.id });
             }
-            // Parent <-> child links connect children directly to BOTH parents of the couple!
-            const kidIds = new Set(unit.kids || []);
-            childUnits.get(unit.id).forEach(cuId => {
-                const refs = parentEdgeRefs.get(cuId).filter(r => r.fromUnit === unit.id);
-                refs.forEach(r => kidIds.add(r.childPersonId));
-            });
+        }
 
-            kidIds.forEach(kidId => {
-                const kid = byPersonId.get(kidId);
-                if (!kid) return;
-                const kidRel = kid.gender === 'Male' ? 'SON' : 'DAUGHTER';
-                const p1Rel = unit.gender === 'Male' ? 'FATHER' : 'MOTHER';
-                pushAdj(unit.id, kid.id, kidRel);
-                pushAdj(kid.id, unit.id, p1Rel);
-                if (unit.spouse) {
-                    const p2Rel = unit.spouse.gender === 'Male' ? 'FATHER' : 'MOTHER';
-                    pushAdj(unit.spouse.id, kid.id, kidRel);
-                    pushAdj(kid.id, unit.spouse.id, p2Rel);
-                }
-            });
-        });
+        // Identify married daughters (have parent marriage AND >=1 marriage of their own)
+        const isMarriedDaughter = (pid) => {
+            const p = byPersonId.get(pid);
+            return !!(p && p.gender === 'F' && parentMarriageOf.has(pid) && (wifeMarriages.get(pid) || []).length > 0);
+        };
 
-        // Compute exact generation levels per connected component via BFS constraints.
-        const genMap = new Map();
-        const visitedGen = new Set();
-        let maxGen = 0;
+        // Helper: visual node ID for a marriage's wife slot
+        const wifeVNodeId = (mid) => {
+            const m = marriageById.get(mid);
+            if (!m) return null;
+            return lastMarriageOfWife.get(m.wifeId) === mid ? `person:${m.wifeId}` : `wife-ph:${mid}`;
+        };
 
-        peopleList.forEach(unit => {
-            if (visitedGen.has(unit.id)) return;
+        // Helper: visual node ID for a child inside its parents' marriage
+        const childVNodeId = (cid) => {
+            return isMarriedDaughter(cid) ? `daughter-ph:${cid}` : `person:${cid}`;
+        };
+
+        // Determine branch roots (exact order from db.branches)
+        const rootIds = [];
+        const rootSeen = new Set();
+        const branchMeta = new Map();
+        for (const br of branchesList) {
+            if (!byPersonId.has(br.rootId) || rootSeen.has(br.rootId)) continue;
+            if (parentMarriageOf.has(br.rootId)) continue;
+            const p = byPersonId.get(br.rootId);
+            if (p.gender === 'F' && (wifeMarriages.get(br.rootId) || []).length > 0) continue;
+            rootIds.push(br.rootId);
+            rootSeen.add(br.rootId);
+            branchMeta.set(br.rootId, br);
+        }
+        // Fallback safety for any missed unparented root
+        for (const p of allPeople) {
+            if (rootSeen.has(p.id) || parentMarriageOf.has(p.id)) continue;
+            if (p.gender === 'F' && (wifeMarriages.get(p.id) || []).length > 0) continue;
+            rootIds.push(p.id);
+            rootSeen.add(p.id);
+            branchMeta.set(p.id, { id: `b_${p.id}`, rootId: p.id, label: 'New Branch', pinnedGen: null });
+        }
+
+        // Compute exact generation for every person.
+        // By default there are no cross-generation marriages:
+        //   - Every child (including married daughters) is +1 generation from father.
+        //   - Every husband and wife share the same generation (delta: 0).
+        const personGen = new Map();
+        const anchorAdj = new Map(); // personId -> [{ id, delta }]
+        const ensureAdj = (id) => { if (!anchorAdj.has(id)) anchorAdj.set(id, []); return anchorAdj.get(id); };
+
+        for (const m of marriageById.values()) {
+            // Husband and wife belong to the same generation column by default.
+            ensureAdj(m.husbandId).push({ id: m.wifeId, delta: 0 });
+            ensureAdj(m.wifeId).push({ id: m.husbandId, delta: 0 });
+
+            // Every child (including married daughters) is +1 from father.
+            for (const cid of m.children || []) {
+                if (!byPersonId.has(cid)) continue;
+                ensureAdj(m.husbandId).push({ id: cid, delta: 1 });
+                ensureAdj(cid).push({ id: m.husbandId, delta: -1 });
+            }
+        }
+
+        // BFS solve connected components of anchorAdj
+        const visited = new Set();
+        for (const p of allPeople) {
+            if (visited.has(p.id)) continue;
             const comp = [];
-            const rel = new Map([[unit.id, 0]]);
-            const queue = [unit.id];
-            visitedGen.add(unit.id);
+            const rel = new Map([[p.id, 0]]);
+            const queue = [p.id];
+            visited.add(p.id);
 
             while (queue.length) {
                 const u = queue.shift();
                 comp.push(u);
                 const ru = rel.get(u);
-                for (const p of parentUnits.get(u)) {
-                    if (!rel.has(p)) {
-                        rel.set(p, ru - 1);
-                        visitedGen.add(p);
-                        queue.push(p);
-                    }
-                }
-                for (const c of childUnits.get(u)) {
-                    if (!rel.has(c)) {
-                        rel.set(c, ru + 1);
-                        visitedGen.add(c);
-                        queue.push(c);
+                for (const nb of anchorAdj.get(u) || []) {
+                    if (!rel.has(nb.id)) {
+                        rel.set(nb.id, ru + nb.delta);
+                        visited.add(nb.id);
+                        queue.push(nb.id);
                     }
                 }
             }
 
+            // Respect pinnedGen if any root in this component has one!
+            let anchorShift = null;
+            for (const id of comp) {
+                const bm = branchMeta.get(id);
+                if (bm && Number.isFinite(bm.pinnedGen)) {
+                    const candidate = bm.pinnedGen - rel.get(id);
+                    if (anchorShift === null) anchorShift = candidate;
+                }
+            }
             const minRel = Math.min(...comp.map(id => rel.get(id)));
-            comp.forEach(id => {
-                const g = rel.get(id) - minRel;
-                genMap.set(id, g);
-                if (g > maxGen) maxGen = g;
-            });
-        });
+            const shift = anchorShift !== null ? anchorShift : -minRel;
+            for (const id of comp) {
+                personGen.set(id, rel.get(id) + shift);
+            }
+        }
 
-        // Build primary spanning tree preserving exact birth order from parent.kids.
-        const treeKids = new Map();
-        const primaryParentOf = new Map();
-        peopleList.forEach(unit => treeKids.set(unit.id, []));
+        // Normalize so minimum generation across entire world is 0
+        let globalMinGen = Infinity;
+        let globalMaxGen = -Infinity;
+        for (const g of personGen.values()) {
+            if (g < globalMinGen) globalMinGen = g;
+            if (g > globalMaxGen) globalMaxGen = g;
+        }
+        // Also consider married-daughter placeholders (father's gen + 1)
+        const daughterPlaceholderGen = new Map();
+        for (const p of allPeople) {
+            if (isMarriedDaughter(p.id)) {
+                const pm = marriageById.get(parentMarriageOf.get(p.id));
+                const g = (personGen.get(pm.husbandId) || 0) + 1;
+                daughterPlaceholderGen.set(p.id, g);
+                if (g < globalMinGen) globalMinGen = g;
+                if (g > globalMaxGen) globalMaxGen = g;
+            }
+        }
+        if (!isFinite(globalMinGen)) {
+            globalMinGen = 0;
+            globalMaxGen = 0;
+        }
+        const genOffsetShift = -globalMinGen;
+        if (genOffsetShift !== 0) {
+            for (const [id, g] of personGen.entries()) personGen.set(id, g + genOffsetShift);
+            for (const [id, g] of daughterPlaceholderGen.entries()) daughterPlaceholderGen.set(id, g + genOffsetShift);
+        }
+        const colCount = Math.max(1, globalMaxGen - globalMinGen + 1);
 
-        peopleList.forEach(unit => {
-            const ps = parentUnits.get(unit.id);
-            if (!ps.length) return;
-            const preferred = primaryParents[unit.id];
-            const chosen = preferred && ps.includes(preferred) ? preferred : ps[0];
-            primaryParentOf.set(unit.id, chosen);
-        });
-
-        peopleList.forEach(parent => {
-            const ordered = [];
-            const added = new Set();
-            (parent.kids || []).forEach(kidId => {
-                const kUnitId = getUnitId(kidId);
-                if (kUnitId && primaryParentOf.get(kUnitId) === parent.id && !added.has(kUnitId)) {
-                    ordered.push(kUnitId);
-                    added.add(kUnitId);
-                }
-            });
-            // Append any child units referencing this parent that weren't listed in parent.kids
-            peopleList.forEach(unit => {
-                if (primaryParentOf.get(unit.id) === parent.id && !added.has(unit.id)) {
-                    ordered.push(unit.id);
-                    added.add(unit.id);
-                }
-            });
-            treeKids.set(parent.id, ordered);
-        });
-
-        // Order roots using preferred order (unknown future roots appended after).
-        const roots = peopleList
-            .filter(unit => parentUnits.get(unit.id).length === 0)
-            .map(unit => unit.id);
-
-        roots.sort((a, b) => {
-            const ia = branchOrder.indexOf(a);
-            const ib = branchOrder.indexOf(b);
-            if (ia === -1 && ib === -1) return a.localeCompare(b);
-            if (ia === -1) return 1;
-            if (ib === -1) return -1;
-            return ia - ib;
-        });
-
-        // Build edge objects with bridge flag.
-        let edgeSeq = 0;
-        peopleList.forEach(unit => {
-            const refs = parentEdgeRefs.get(unit.id);
-            // Deduplicate if same parent unit appears twice (rare safety guard)
-            const seenFrom = new Set();
-            refs.forEach((ref) => {
-                if (seenFrom.has(ref.fromUnit)) return;
-                seenFrom.add(ref.fromUnit);
-                const isBridge = primaryParentOf.get(unit.id) !== ref.fromUnit;
-                edges.push({
-                    id: `e${edgeSeq++}`,
-                    fromUnit: ref.fromUnit,
-                    toUnit: ref.toUnit,
-                    childPersonId: ref.childPersonId,
-                    calling: ref.calling,
-                    isBridge,
-                    portIndex: 0,
-                    portCount: 1
-                });
-            });
-        });
-
-        // Assign left-edge vertical port offsets for dual-parent couple cards.
-        const incomingByUnit = new Map();
-        edges.forEach(edge => {
-            if (!incomingByUnit.has(edge.toUnit)) incomingByUnit.set(edge.toUnit, []);
-            incomingByUnit.get(edge.toUnit).push(edge);
-        });
-
-        // Keep every sibling in the same generation column; birth order is vertical.
-        const colCount = maxGen + 1;
-        const colMaxW = new Array(colCount).fill(CARD_SINGLE_W);
-        peopleList.forEach(unit => {
-            const g = genMap.get(unit.id);
-            const w = unit.spouse ? CARD_COUPLE_W : CARD_SINGLE_W;
-            if (w > colMaxW[g]) colMaxW[g] = w;
-        });
-
+        // Compute X coordinate of every generation column's left & right sub-column
+        const colLeftX = [];
+        const colRightX = [];
         const colX = [];
         let cursorX = PAD_LEFT;
         for (let g = 0; g < colCount; g++) {
             colX[g] = cursorX;
-            cursorX += colMaxW[g] + COL_GAP;
+            colLeftX[g] = cursorX;
+            colRightX[g] = cursorX + BLOCK_W + SPOUSE_GAP;
+            cursorX += GEN_COL_W + COL_GAP;
         }
 
-        // Partition children strictly in birth order into internal nodes and consecutive leaf runs.
-        // Treat nodes with any real children (including cross-branch marriage bridges) as internal
-        // so they stay aligned in their exact generation column.
-        function buildChildRuns(unitId) {
-            const ks = treeKids.get(unitId);
-            const runs = [];
-            let leafRun = null;
-            ks.forEach(k => {
-                const isInternal = treeKids.get(k).length > 0 || childUnits.get(k).length > 0;
-                if (isInternal) {
-                    leafRun = null;
-                    runs.push({ type: 'internal', id: k });
-                } else {
-                    if (!leafRun) {
-                        leafRun = { type: 'leaves', kids: [] };
-                        runs.push(leafRun);
-                    }
-                    leafRun.kids.push(k);
-                }
+        // Recursive vertical measurement & placement
+        const vnodes = new Map(); // vnodeId -> visual node record
+        const vnodesByPerson = new Map(); // personId -> [vnodeId...]
+        const addVNode = (node) => {
+            vnodes.set(node.id, node);
+            if (!vnodesByPerson.has(node.personId)) vnodesByPerson.set(node.personId, []);
+            vnodesByPerson.get(node.personId).push(node.id);
+        };
+
+        const subtreeHeightCache = new Map();
+        const marriageBandCache = new Map();
+
+        function measureMarriageBand(mid) {
+            if (marriageBandCache.has(mid)) return marriageBandCache.get(mid);
+            const m = marriageById.get(mid);
+            const kids = (m.children || []).filter(cid => byPersonId.has(cid));
+            let kidsH = 0;
+            kids.forEach((cid, idx) => {
+                if (idx > 0) kidsH += ROW_GAP;
+                kidsH += measureAnchorSubtree(cid);
             });
-            return runs;
+            const h = Math.max(BLOCK_H, kidsH);
+            marriageBandCache.set(mid, h);
+            return h;
         }
 
-        function measureSubtree(unitId) {
-            const runs = buildChildRuns(unitId);
-            if (!runs.length) return CARD_H;
-
+        function measureAnchorSubtree(pid) {
+            if (subtreeHeightCache.has(pid)) return subtreeHeightCache.get(pid);
+            // A married daughter inside her father's subtree is strictly a leaf placeholder
+            if (isMarriedDaughter(pid)) {
+                subtreeHeightCache.set(pid, BLOCK_H);
+                return BLOCK_H;
+            }
+            const p = byPersonId.get(pid);
+            if (!p || p.gender !== 'M') {
+                subtreeHeightCache.set(pid, BLOCK_H);
+                return BLOCK_H;
+            }
+            const mids = husbandMarriages.get(pid) || [];
+            if (!mids.length) {
+                subtreeHeightCache.set(pid, BLOCK_H);
+                return BLOCK_H;
+            }
             let total = 0;
-            runs.forEach((run, idx) => {
-                if (idx > 0) total += ROW_GAP;
-                if (run.type === 'internal') {
-                    total += measureSubtree(run.id);
-                } else {
-                    total += run.kids.length * CARD_H + (run.kids.length - 1) * ROW_GAP;
-                }
+            mids.forEach((mid, idx) => {
+                if (idx > 0) total += WIFE_GAP;
+                total += measureMarriageBand(mid);
             });
-
-            return Math.max(CARD_H, total);
+            const h = Math.max(BLOCK_H, total);
+            subtreeHeightCache.set(pid, h);
+            return h;
         }
 
-        const positions = new Map(); // unitId -> { x, y, w, h, gen }
+        // Domain bounding boxes for drag reordering (siblings, wives, branches)
+        const siblingDomains = new Map(); // marriageId -> [{ childId, vnodeId, y, h }]
+        const wifeDomains = new Map();    // husbandId -> [{ marriageId, vnodeId, y, h }]
+        const branchDomains = [];         // [{ rootId, y, h, gen, label }]
 
-        function placeSubtree(unitId, topY) {
-            const unit = byUnitId.get(unitId);
-            const g = genMap.get(unitId);
-            const w = unit.spouse ? CARD_COUPLE_W : CARD_SINGLE_W;
-            const runs = buildChildRuns(unitId);
+        function placeAnchorSubtree(pid, topY, forcedGen, parentMarriageId = null, siblingIndex = 0) {
+            const p = byPersonId.get(pid);
+            const g = forcedGen !== undefined ? forcedGen : (personGen.get(pid) || 0);
 
-            if (!runs.length) {
-                positions.set(unitId, { x: colX[g], y: topY, w, h: CARD_H, gen: g });
-                return topY + CARD_H;
+            // Married daughter placeholder (leaf in father's plane)
+            if (parentMarriageId && isMarriedDaughter(pid)) {
+                const phG = daughterPlaceholderGen.get(pid) ?? g;
+                const vId = `daughter-ph:${pid}`;
+                const wHist = wifeMarriages.get(pid) || [];
+                const firstM = wHist.length ? marriageById.get(wHist[0]) : null;
+                const customLabel = String(daughterStatusMap[pid] || '').trim();
+                const displayText = customLabel || (firstM && firstM.year ? firstM.year : 'Married');
+                addVNode({
+                    id: vId,
+                    kind: 'daughter-ph',
+                    personId: pid,
+                    person: p,
+                    marriageId: firstM ? firstM.id : null,
+                    parentMarriageId,
+                    siblingIndex,
+                    placeholderText: displayText,
+                    customStatus: customLabel,
+                    defaultText: (firstM && firstM.year ? firstM.year : 'Married'),
+                    x: colLeftX[phG],
+                    y: topY,
+                    w: BLOCK_W,
+                    h: BLOCK_H,
+                    gen: phG,
+                    subCol: 'left'
+                });
+                return { bottomY: topY + BLOCK_H, centerY: topY + BLOCK_H / 2, vId };
             }
 
-            const subH = measureSubtree(unitId);
+            // Unmarried / leaf / unknown / unlinked woman
+            const mids = p.gender === 'M' ? (husbandMarriages.get(pid) || []) : [];
+            if (!mids.length) {
+                const vId = `person:${pid}`;
+                addVNode({
+                    id: vId,
+                    kind: 'person',
+                    personId: pid,
+                    person: p,
+                    parentMarriageId,
+                    siblingIndex,
+                    isBranchHead: branchMeta.has(pid),
+                    isUnlinked: !parentMarriageId && (wifeMarriages.get(pid) || []).length === 0,
+                    x: colLeftX[g],
+                    y: topY,
+                    w: BLOCK_W,
+                    h: BLOCK_H,
+                    gen: g,
+                    subCol: 'left'
+                });
+                return { bottomY: topY + BLOCK_H, centerY: topY + BLOCK_H / 2, vId };
+            }
+
+            // Male with 1+ marriages
+            const subH = measureAnchorSubtree(pid);
             let curY = topY;
-            const anchorYs = [];
+            const wifeCenters = [];
+            const wifeEntries = [];
 
-            runs.forEach((run, idx) => {
-                if (idx > 0) curY += ROW_GAP;
-                if (run.type === 'internal') {
-                    const kh = measureSubtree(run.id);
-                    placeSubtree(run.id, curY);
-                    const kp = positions.get(run.id);
-                    anchorYs.push(kp.y + kp.h / 2);
-                    curY += kh;
-                } else {
-                    const leafKids = run.kids;
-                    leafKids.forEach((k, i) => {
-                        const kw = byUnitId.get(k).spouse ? CARD_COUPLE_W : CARD_SINGLE_W;
-                        const ky = curY + i * (CARD_H + ROW_GAP);
-                        positions.set(k, { x: colX[g + 1], y: ky, w: kw, h: CARD_H, gen: g + 1 });
-                        anchorYs.push(ky + CARD_H / 2);
+            mids.forEach((mid, wIdx) => {
+                if (wIdx > 0) curY += WIFE_GAP;
+                const m = marriageById.get(mid);
+                const wifePerson = byPersonId.get(m.wifeId);
+                const bandH = measureMarriageBand(mid);
+                const kids = (m.children || []).filter(cid => byPersonId.has(cid));
+
+                let kidsTotalH = 0;
+                kids.forEach((cid, kIdx) => {
+                    if (kIdx > 0) kidsTotalH += ROW_GAP;
+                    kidsTotalH += measureAnchorSubtree(cid);
+                });
+
+                let kidCursorY = curY + Math.max(0, (bandH - kidsTotalH) / 2);
+                const kidCenters = [];
+                const sibEntries = [];
+                kids.forEach((cid, kIdx) => {
+                    if (kIdx > 0) kidCursorY += ROW_GAP;
+                    const kh = measureAnchorSubtree(cid);
+                    const placed = placeAnchorSubtree(cid, kidCursorY, g + 1, mid, kIdx);
+                    kidCenters.push(placed.centerY);
+                    sibEntries.push({
+                        childId: cid,
+                        vnodeId: placed.vId,
+                        y: kidCursorY,
+                        h: kh,
+                        centerY: placed.centerY
                     });
+                    kidCursorY += kh;
+                });
+                if (sibEntries.length) siblingDomains.set(mid, sibEntries);
 
-                    curY += leafKids.length * CARD_H + (leafKids.length - 1) * ROW_GAP;
-                }
+                const wifeCenterY = kidCenters.length
+                    ? (Math.min(...kidCenters) + Math.max(...kidCenters)) / 2
+                    : curY + bandH / 2;
+                const wifeY = Math.max(curY, Math.min(curY + bandH - BLOCK_H, wifeCenterY - BLOCK_H / 2));
+
+                const isRealWife = lastMarriageOfWife.get(m.wifeId) === mid;
+                const wVId = isRealWife ? `person:${m.wifeId}` : `wife-ph:${mid}`;
+                const customLabel = String(m.placeholderStatus || '').trim();
+                addVNode({
+                    id: wVId,
+                    kind: isRealWife ? 'person' : 'wife-ph',
+                    personId: m.wifeId,
+                    person: wifePerson,
+                    marriageId: mid,
+                    husbandId: pid,
+                    wifeIndex: wIdx,
+                    wifeCount: mids.length,
+                    placeholderText: isRealWife ? '' : (customLabel || 'Remarried'),
+                    customStatus: customLabel,
+                    defaultText: 'Remarried',
+                    x: colRightX[g],
+                    y: wifeY,
+                    w: BLOCK_W,
+                    h: BLOCK_H,
+                    gen: g,
+                    subCol: 'right'
+                });
+                wifeCenters.push(wifeY + BLOCK_H / 2);
+                wifeEntries.push({
+                    marriageId: mid,
+                    vnodeId: wVId,
+                    y: wifeY,
+                    h: BLOCK_H,
+                    centerY: wifeY + BLOCK_H / 2
+                });
+
+                curY += bandH;
             });
 
-            // Center parent vertically relative to its children (clamped inside its subtree band)
-            const centerRef = anchorYs.length
-                ? (Math.min(...anchorYs) + Math.max(...anchorYs)) / 2
-                : topY + subH / 2;
-            const myY = Math.max(topY, Math.min(topY + subH - CARD_H, centerRef - CARD_H / 2));
-            positions.set(unitId, { x: colX[g], y: myY, w, h: CARD_H, gen: g });
-            return topY + subH;
+            wifeDomains.set(pid, wifeEntries);
+
+            const myCenterY = (Math.min(...wifeCenters) + Math.max(...wifeCenters)) / 2;
+            const myY = Math.max(topY, Math.min(topY + subH - BLOCK_H, myCenterY - BLOCK_H / 2));
+            const vId = `person:${pid}`;
+            addVNode({
+                id: vId,
+                kind: 'person',
+                personId: pid,
+                person: p,
+                parentMarriageId,
+                siblingIndex,
+                isBranchHead: branchMeta.has(pid),
+                isUnlinked: false,
+                x: colLeftX[g],
+                y: myY,
+                w: BLOCK_W,
+                h: BLOCK_H,
+                gen: g,
+                subCol: 'left'
+            });
+            return { bottomY: topY + subH, centerY: myY + BLOCK_H / 2, vId };
         }
 
-        function resolveBranchLabel(rootId) {
-            const explicit = branchLabels.get(rootId);
-            return explicit === undefined || explicit === null ? 'Unnamed Branch' : explicit;
-        }
-
-        let worldCursorY = PAD_TOP;
+        // Lay out branches vertically in exact db.branches order
         const branchMarkers = [];
-        roots.forEach((rootId, idx) => {
-            if (idx > 0) worldCursorY += BRANCH_GAP;
-            const rh = measureSubtree(rootId);
-            placeSubtree(rootId, worldCursorY);
-            const rp = positions.get(rootId);
+        let worldY = PAD_TOP;
+        rootIds.forEach((rootId, idx) => {
+            if (idx > 0) worldY += BRANCH_GAP;
+            const topY = worldY;
+            const g = personGen.get(rootId) || 0;
+            const rh = measureAnchorSubtree(rootId);
+            placeAnchorSubtree(rootId, topY, g, null, 0);
+            const rootNode = vnodes.get(`person:${rootId}`);
+            const meta = branchMeta.get(rootId);
             branchMarkers.push({
                 rootId,
-                label: resolveBranchLabel(rootId),
-                x: rp.x,
-                y: rp.y
+                label: meta && meta.label ? meta.label : 'New Branch',
+                x: rootNode.x,
+                y: rootNode.y,
+                topY,
+                h: rh,
+                gen: g
             });
-            worldCursorY += rh;
+            branchDomains.push({
+                rootId,
+                vnodeId: rootNode.id,
+                y: topY,
+                h: rh,
+                centerY: rootNode.y + BLOCK_H / 2,
+                gen: g,
+                index: idx
+            });
+            worldY += rh;
         });
 
-        // Sort incoming edges per dual-parent couple by parent Y so upper parent attaches to upper port!
-        incomingByUnit.forEach((list) => {
-            if (list.length <= 1) return;
-            list.sort((a, b) => positions.get(a.fromUnit).y - positions.get(b.fromUnit).y);
-            list.forEach((edge, i) => {
-                edge.portIndex = i;
-                edge.portCount = list.length;
-            });
-        });
+        // Build all visual connection edges!
+        // Edge kinds:
+        //   - 'spouse'              : husband right -> wife slot left (Red; solid if real wife, dashed if wife-ph)
+        //   - 'child'               : wife slot right -> child/daughter-ph left (Blue/Violet/Brown; solid)
+        //   - 'daughter-transition' : daughter-ph right -> first wife slot left (Violet dashed)
+        //   - 'remarried-chain'     : wife slot i LEFT -> wife slot i+1 LEFT (Darker red dashed — entry-to-entry!)
+        const edges = [];
+        const edgeById = new Map();
+        const addEdge = (edge) => {
+            edges.push(edge);
+            edgeById.set(edge.id, edge);
+        };
+
+        for (const m of marriageById.values()) {
+            const hV = vnodes.get(`person:${m.husbandId}`);
+            const wVId = wifeVNodeId(m.id);
+            const wV = vnodes.get(wVId);
+            if (hV && wV) {
+                const isRealWife = wV.kind === 'person';
+                addEdge({
+                    id: `sp:${m.id}`,
+                    kind: 'spouse',
+                    marriageId: m.id,
+                    husbandId: m.husbandId,
+                    wifeId: m.wifeId,
+                    fromV: hV.id,
+                    toV: wV.id,
+                    colorKey: 'spouse',
+                    dashed: !isRealWife,
+                    sx: hV.x + hV.w,
+                    sy: hV.y + hV.h / 2,
+                    ex: wV.x,
+                    ey: wV.y + wV.h / 2,
+                    deletable: true
+                });
+            }
+
+            if (wV) {
+                for (const cid of m.children || []) {
+                    const cVId = childVNodeId(cid);
+                    const cV = vnodes.get(cVId);
+                    if (!cV) continue;
+                    const cp = byPersonId.get(cid);
+                    addEdge({
+                        id: `ch:${m.id}:${cid}`,
+                        kind: 'child',
+                        marriageId: m.id,
+                        motherId: m.wifeId,
+                        fatherId: m.husbandId,
+                        childId: cid,
+                        fromV: wV.id,
+                        toV: cV.id,
+                        colorKey: genderClass(cp.gender),
+                        dashed: false,
+                        sx: wV.x + wV.w,
+                        sy: wV.y + wV.h / 2,
+                        ex: cV.x,
+                        ey: cV.y + cV.h / 2,
+                        deletable: true
+                    });
+                }
+            }
+        }
+
+        // Daughter transition edges & remarried-wife entry-to-entry chain edges
+        const internalEdgesByPerson = new Map();
+        const addInternalEdge = (pid, eid) => {
+            if (!internalEdgesByPerson.has(pid)) internalEdgesByPerson.set(pid, []);
+            internalEdgesByPerson.get(pid).push(eid);
+        };
+
+        for (const p of allPeople) {
+            if (p.gender !== 'F') continue;
+            const wHist = wifeMarriages.get(p.id) || [];
+            if (!wHist.length) continue;
+
+            if (isMarriedDaughter(p.id)) {
+                const ph = vnodes.get(`daughter-ph:${p.id}`);
+                const firstWifeSlot = vnodes.get(wifeVNodeId(wHist[0]));
+                if (ph && firstWifeSlot) {
+                    const eid = `dt:${p.id}`;
+                    addEdge({
+                        id: eid,
+                        kind: 'daughter-transition',
+                        personId: p.id,
+                        marriageId: wHist[0],
+                        fromV: ph.id,
+                        toV: firstWifeSlot.id,
+                        colorKey: 'female',
+                        dashed: true,
+                        sx: ph.x + ph.w,
+                        sy: ph.y + ph.h / 2,
+                        ex: firstWifeSlot.x,
+                        ey: firstWifeSlot.y + firstWifeSlot.h / 2,
+                        deletable: false
+                    });
+                    addInternalEdge(p.id, eid);
+                }
+            }
+
+            if (wHist.length >= 2) {
+                for (let i = 0; i < wHist.length - 1; i++) {
+                    const vA = vnodes.get(wifeVNodeId(wHist[i]));
+                    const vB = vnodes.get(wifeVNodeId(wHist[i + 1]));
+                    if (!vA || !vB) continue;
+                    const eid = `rc:${p.id}:${i}`;
+                    addEdge({
+                        id: eid,
+                        kind: 'remarried-chain',
+                        personId: p.id,
+                        fromMarriageId: wHist[i],
+                        toMarriageId: wHist[i + 1],
+                        fromV: vA.id,
+                        toV: vB.id,
+                        colorKey: 'remarried',
+                        dashed: true,
+                        sx: vA.x,
+                        sy: vA.y + vA.h / 2,
+                        ex: vB.x,
+                        ey: vB.y + vB.h / 2,
+                        deletable: false
+                    });
+                    addInternalEdge(p.id, eid);
+                }
+            }
+        }
 
         // Compute tight world bounds
-        let maxX = 0;
-        let maxY = 0;
-        positions.forEach(pos => {
-            if (pos.x + pos.w > maxX) maxX = pos.x + pos.w;
-            if (pos.y + pos.h > maxY) maxY = pos.y + pos.h;
-        });
-
+        let maxX = PAD_LEFT + GEN_COL_W;
+        let maxY = PAD_TOP + BLOCK_H;
+        for (const node of vnodes.values()) {
+            if (node.x + node.w > maxX) maxX = node.x + node.w;
+            if (node.y + node.h > maxY) maxY = node.y + node.h;
+        }
         const worldWidth = maxX + PAD_RIGHT;
         const worldHeight = maxY + PAD_BOTTOM;
 
-        // Precompute generation lanes for subtle timeline header backdrop
+        // Generation lanes (plus phantom left/right column coordinates for dragging)
         const lanes = [];
         for (let g = 0; g < colCount; g++) {
             lanes.push({
                 gen: g,
                 label: `Gen ${ROMAN[g] || g + 1}`,
                 x: colX[g] - 12,
-                width: colMaxW[g] + 24,
-                centerX: colX[g] + colMaxW[g] / 2
+                width: GEN_COL_W + 24,
+                colLeftX: colLeftX[g],
+                colRightX: colRightX[g],
+                centerX: colX[g] + GEN_COL_W / 2
             });
         }
+        const phantomLanes = [
+            {
+                gen: -1,
+                label: 'New Gen',
+                x: colX[0] - COL_GAP - GEN_COL_W - 12,
+                width: GEN_COL_W + 24,
+                centerX: colX[0] - COL_GAP - GEN_COL_W / 2
+            },
+            {
+                gen: colCount,
+                label: `Gen ${ROMAN[colCount] || colCount + 1}`,
+                x: colX[colCount - 1] + GEN_COL_W + COL_GAP - 12,
+                width: GEN_COL_W + 24,
+                centerX: colX[colCount - 1] + GEN_COL_W + COL_GAP + GEN_COL_W / 2
+            }
+        ];
 
-        // Precompute search index (sorted cleanly, matches name & nickname)
-        const searchEntries = allPeople.map(person => ({
-            person,
-            unitId: unitIdOf.get(person.id),
-            nameLower: (person.name || '').toLowerCase(),
-            nickLower: (person.nickname || '').toLowerCase()
-        }));
+        // --------------------------------------------------------------------
+        // Search index
+        // --------------------------------------------------------------------
+        const searchEntries = allPeople
+            .filter(p => !p.isAnon)
+            .map(person => ({
+                person,
+                nameLower: (person.name || '').toLowerCase(),
+                nickLower: (person.nickname || '').toLowerCase()
+            }));
 
         function searchPeople(query, limit = 12) {
             const raw = String(query || '').trim();
@@ -563,122 +832,238 @@ window.FamilyGraph = (function() {
                 raw.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/g, '.+'),
                 'i'
             );
-
             const scored = [];
             for (const entry of searchEntries) {
-                const nameMatch = pattern.test(entry.nameLower);
+                const nameMatch = entry.nameLower && pattern.test(entry.nameLower);
                 const nickMatch = entry.nickLower && pattern.test(entry.nickLower);
                 if (!nameMatch && !nickMatch) continue;
-
                 let rank = 4;
                 if (entry.nameLower === lower || entry.nickLower === lower) rank = 0;
                 else if (entry.nameLower.startsWith(lower)) rank = 1;
                 else if (entry.nickLower.startsWith(lower)) rank = 2;
                 else if (entry.nameLower.split(/\s+/).some(part => part.startsWith(lower))) rank = 3;
+                scored.push({ person: entry.person, rank });
+            }
+            scored.sort((a, b) => a.rank - b.rank || primaryName(a.person).localeCompare(primaryName(b.person)));
+            return { results: scored.slice(0, limit).map(s => s.person), total: scored.length };
+        }
 
-                scored.push({ person: entry.person, unitId: entry.unitId, rank });
+        // --------------------------------------------------------------------
+        // Exact Recursive Highlighting (Yellow = Own Tree, Red = Spouse Lineage)
+        // Yellow ALWAYS takes precedence over Red!
+        // --------------------------------------------------------------------
+        function getSelectionGraph(personId) {
+            const focusPerson = byPersonId.get(personId);
+            if (!focusPerson) return null;
+
+            const focusVNodes = new Set(vnodesByPerson.get(personId) || []);
+            const yellowNodes = new Set();
+            const yellowEdges = new Set();
+            const redNodes = new Set();
+            const redEdges = new Set();
+            const ancestorPeople = new Set();
+            const descendantPeople = new Set();
+
+            const markNode = (vId, color) => {
+                if (!vId || !vnodes.has(vId)) return;
+                if (color === 'yellow') {
+                    yellowNodes.add(vId);
+                    redNodes.delete(vId);
+                } else if (!yellowNodes.has(vId)) {
+                    redNodes.add(vId);
+                }
+            };
+
+            const markEdge = (eId, color) => {
+                if (!eId || !edgeById.has(eId)) return;
+                if (color === 'yellow') {
+                    yellowEdges.add(eId);
+                    redEdges.delete(eId);
+                } else if (!yellowEdges.has(eId)) {
+                    redEdges.add(eId);
+                }
+            };
+
+            const markAllOfPerson = (pid, color) => {
+                for (const vId of vnodesByPerson.get(pid) || []) markNode(vId, color);
+                for (const eId of internalEdgesByPerson.get(pid) || []) markEdge(eId, color);
+            };
+
+            const visitedAnc = { yellow: new Set(), red: new Set() };
+            const visitedDesc = { yellow: new Set(), red: new Set() };
+
+            // Walk UP to parents (father & mother ONLY — NOT other wives of father!)
+            function walkAncestors(pid, color, isDirectLineageOfFocus = false) {
+                if (visitedAnc[color].has(pid)) return;
+                visitedAnc[color].add(pid);
+                if (color === 'red' && visitedAnc.yellow.has(pid)) return;
+
+                const pmId = parentMarriageOf.get(pid);
+                if (!pmId) return;
+                const pm = marriageById.get(pmId);
+                const motherSlot = wifeVNodeId(pmId);
+                const childSlot = childVNodeId(pid);
+
+                // Edge mother -> child & father -> mother
+                markEdge(`ch:${pmId}:${pid}`, color);
+                markEdge(`sp:${pmId}`, color);
+                markNode(childSlot, color);
+                markNode(`person:${pm.husbandId}`, color);
+                markNode(motherSlot, color);
+
+                // For mother, also light her chain back to daughter-ph & real block so her path stays connected
+                // without pulling in her other husbands!
+                markAllOfPerson(pm.wifeId, color);
+
+                if (isDirectLineageOfFocus) {
+                    ancestorPeople.add(pm.husbandId);
+                    ancestorPeople.add(pm.wifeId);
+                }
+
+                walkAncestors(pm.husbandId, color, isDirectLineageOfFocus);
+                walkAncestors(pm.wifeId, color, isDirectLineageOfFocus);
             }
 
-            scored.sort((a, b) => a.rank - b.rank || a.person.name.localeCompare(b.person.name));
+            // Walk DOWN children recursively
+            function walkDescendants(pid, color, isFocusRoot = false) {
+                if (visitedDesc[color].has(pid)) return;
+                visitedDesc[color].add(pid);
+                if (color === 'red' && visitedDesc.yellow.has(pid)) return;
+
+                const p = byPersonId.get(pid);
+                if (!p) return;
+
+                if (p.gender === 'M') {
+                    const mids = husbandMarriages.get(pid) || [];
+                    for (const mid of mids) {
+                        const m = marriageById.get(mid);
+                        const wSlot = wifeVNodeId(mid);
+                        // For the focus person itself, direct spouses & spouse edges glow RED in Phase 2!
+                        // For descendants (and spouse-lineage walk), spouses glow in current color.
+                        if (!isFocusRoot) {
+                            markEdge(`sp:${mid}`, color);
+                            markNode(wSlot, color);
+                            // Show wife's real block & chain edges so her identity stays clear without pulling in other husbands
+                            markAllOfPerson(m.wifeId, color);
+                        }
+                        for (const cid of m.children || []) {
+                            markEdge(`ch:${mid}:${cid}`, color);
+                            const cSlot = childVNodeId(cid);
+                            markNode(cSlot, color);
+                            if (isFocusRoot) descendantPeople.add(cid);
+                            // If child is a married daughter, also light her real block + transition/chain
+                            if (isMarriedDaughter(cid)) {
+                                markAllOfPerson(cid, color);
+                            }
+                            walkDescendants(cid, color, false);
+                            // Also collect deeper descendants for count when walking from focus root
+                            if (color === 'yellow' && !isFocusRoot) descendantPeople.add(cid);
+                        }
+                    }
+                } else if (p.gender === 'F') {
+                    const wHist = wifeMarriages.get(pid) || [];
+                    const lastMid = wHist.length ? wHist[wHist.length - 1] : null;
+                    for (const mid of wHist) {
+                        const m = marriageById.get(mid);
+                        const hasKids = (m.children || []).length > 0;
+                        // Female descendant: glow her last husband + any husband she had children with + all children
+                        if (mid === lastMid || hasKids) {
+                            const wSlot = wifeVNodeId(mid);
+                            if (!isFocusRoot) {
+                                markNode(wSlot, color);
+                                markEdge(`sp:${mid}`, color);
+                                markNode(`person:${m.husbandId}`, color);
+                            }
+                            for (const cid of m.children || []) {
+                                markEdge(`ch:${mid}:${cid}`, color);
+                                markNode(childVNodeId(cid), color);
+                                if (color === 'yellow') descendantPeople.add(cid);
+                                if (isMarriedDaughter(cid)) {
+                                    markAllOfPerson(cid, color);
+                                }
+                                walkDescendants(cid, color, false);
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Phase 1: Focus person + all their placeholders + internal edges -> YELLOW
+            markAllOfPerson(personId, 'yellow');
+            walkAncestors(personId, 'yellow', true);
+            walkDescendants(personId, 'yellow', true);
+
+            // Recompute exact unique descendant count reachable in focus person's downward tree
+            const descVisited = new Set();
+            const countDesc = (pid) => {
+                const mids = byPersonId.get(pid)?.gender === 'M'
+                    ? (husbandMarriages.get(pid) || [])
+                    : (wifeMarriages.get(pid) || []);
+                for (const mid of mids) {
+                    for (const cid of marriageById.get(mid).children || []) {
+                        if (!descVisited.has(cid)) {
+                            descVisited.add(cid);
+                            countDesc(cid);
+                        }
+                    }
+                }
+            };
+            countDesc(personId);
+            const ancVisited = new Set();
+            const countAnc = (pid) => {
+                const pmId = parentMarriageOf.get(pid);
+                if (!pmId) return;
+                const pm = marriageById.get(pmId);
+                for (const par of [pm.husbandId, pm.wifeId]) {
+                    if (!ancVisited.has(par)) {
+                        ancVisited.add(par);
+                        countAnc(par);
+                    }
+                }
+            };
+            countAnc(personId);
+
+            // Phase 2: All direct spouses of focus person (and ALL their placeholders + ancestors + descendants) -> RED
+            const directMids = focusPerson.gender === 'M'
+                ? (husbandMarriages.get(personId) || [])
+                : (focusPerson.gender === 'F' ? (wifeMarriages.get(personId) || []) : []);
+
+            for (const mid of directMids) {
+                const m = marriageById.get(mid);
+                const spId = focusPerson.gender === 'M' ? m.wifeId : m.husbandId;
+                markEdge(`sp:${mid}`, 'red');
+                markAllOfPerson(spId, 'red');
+                walkAncestors(spId, 'red', false);
+                walkDescendants(spId, 'red', false);
+            }
+
+            const highlightedVNodes = new Set([...yellowNodes, ...redNodes]);
+            const highlightedEdges = new Set([...yellowEdges, ...redEdges]);
+
             return {
-                results: scored.slice(0, limit).map(s => s.person),
-                total: scored.length
+                focusPersonId: personId,
+                focusVNodes,
+                yellowNodes,
+                yellowEdges,
+                redNodes,
+                redEdges,
+                highlightedVNodes,
+                highlightedEdges,
+                ancestorCount: ancVisited.size,
+                descendantCount: descVisited.size
             };
         }
 
-        function getSelectionGraph(personId) {
-            const focusUnitId = getUnitId(personId);
-            if (!focusUnitId) return null;
-
-            const ancestorUnits = new Set();
-            const descendantUnits = new Set();
-            const highlightedEdges = new Set();
-            const unitSides = new Map(); // unitId -> 'his' | 'her' | 'both'
-            const edgeSides = new Map(); // edgeId -> 'his' | 'her' | 'both'
-
-            const mergeSide = (map, key, side) => {
-                if (side !== 'his' && side !== 'her') {
-                    if (!map.has(key)) map.set(key, 'both');
-                    return false;
-                }
-                const prev = map.get(key);
-                if (prev === side || prev === 'both') return false;
-                map.set(key, prev ? 'both' : side);
-                return true;
-            };
-
-            const incomingByTarget = new Map();
-            const outgoingBySource = new Map();
-            edges.forEach(edge => {
-                if (!incomingByTarget.has(edge.toUnit)) incomingByTarget.set(edge.toUnit, []);
-                incomingByTarget.get(edge.toUnit).push(edge);
-                if (!outgoingBySource.has(edge.fromUnit)) outgoingBySource.set(edge.fromUnit, []);
-                outgoingBySource.get(edge.fromUnit).push(edge);
-            });
-
-            // Walk UP both spouses' parents.
-            // Color starts from the first father/mother split (father='his'/blue, mother='her'/pink)
-            // and flows through the entire upstream side.
-            const walkUp = (uId, inheritedSide) => {
-                const inc = incomingByTarget.get(uId) || [];
-                for (const edge of inc) {
-                    highlightedEdges.add(edge.id);
-                    let side = inheritedSide;
-                    if (!side && (inc.length > 1 || uId !== focusUnitId) && (edge.calling === 'his' || edge.calling === 'her')) {
-                        side = edge.calling;
-                    }
-                    const effective = side || 'both';
-                    mergeSide(edgeSides, edge.id, effective);
-                    const sideChanged = mergeSide(unitSides, edge.fromUnit, effective);
-                    const isNew = !ancestorUnits.has(edge.fromUnit);
-                    if (isNew || sideChanged) {
-                        ancestorUnits.add(edge.fromUnit);
-                        walkUp(edge.fromUnit, side);
-                    }
-                }
-            };
-
-            // Walk DOWN all children.
-            // Each adjacent child sets the color of its entire following branch:
-            // son ('his') -> blue, daughter ('her') -> pink.
-            const walkDown = (uId, inheritedSide) => {
-                const out = outgoingBySource.get(uId) || [];
-                for (const edge of out) {
-                    highlightedEdges.add(edge.id);
-                    const side = inheritedSide || (edge.calling === 'his' || edge.calling === 'her' ? edge.calling : 'both');
-                    mergeSide(edgeSides, edge.id, side);
-                    const sideChanged = mergeSide(unitSides, edge.toUnit, side);
-                    const isNew = !descendantUnits.has(edge.toUnit);
-                    if (isNew || sideChanged) {
-                        descendantUnits.add(edge.toUnit);
-                        walkDown(edge.toUnit, side);
-                    }
-                }
-            };
-
-            walkUp(focusUnitId, null);
-            walkDown(focusUnitId, null);
-
-            const highlightedUnits = new Set([focusUnitId, ...ancestorUnits, ...descendantUnits]);
-            return {
-                focusPersonId: byPersonId.has(personId) ? personId : focusUnitId,
-                focusUnitId,
-                ancestorUnits,
-                descendantUnits,
-                unitSides,
-                edgeSides,
-                highlightedUnits,
-                highlightedEdges
-            };
-        }
-
+        // --------------------------------------------------------------------
+        // BFS Shortest Path Finder (Find Link)
+        // --------------------------------------------------------------------
         function findShortestPath(fromId, toId) {
             if (!byPersonId.has(fromId) || !byPersonId.has(toId)) return null;
             if (fromId === toId) {
                 return {
                     hops: [{ id: fromId, person: byPersonId.get(fromId), relation: null, prevId: null }],
-                    unitIds: new Set([getUnitId(fromId)]),
-                    edgeIds: new Set()
+                    vnodeIds: new Set(vnodesByPerson.get(fromId) || []),
+                    edgeIds: new Set(internalEdgesByPerson.get(fromId) || [])
                 };
             }
 
@@ -687,11 +1072,10 @@ window.FamilyGraph = (function() {
             let found = false;
 
             while (queue.length && !found) {
-                const current = queue.shift();
-                const neighbors = adj.get(current) || [];
-                for (const nb of neighbors) {
+                const cur = queue.shift();
+                for (const nb of adj.get(cur) || []) {
                     if (prev.has(nb.id)) continue;
-                    prev.set(nb.id, { from: current, relation: nb.relation });
+                    prev.set(nb.id, { from: cur, relation: nb.relation, meta: nb.meta });
                     if (nb.id === toId) {
                         found = true;
                         break;
@@ -699,7 +1083,6 @@ window.FamilyGraph = (function() {
                     queue.push(nb.id);
                 }
             }
-
             if (!found) return null;
 
             const hops = [];
@@ -710,71 +1093,100 @@ window.FamilyGraph = (function() {
                     id: cursor,
                     person: byPersonId.get(cursor),
                     relation: step ? step.relation : null,
-                    prevId: step ? step.from : null
+                    prevId: step ? step.from : null,
+                    meta: step ? step.meta : null
                 });
                 cursor = step ? step.from : null;
             }
             hops.reverse();
 
-            // Also collect matching tree units & edges so "Show on Tree" lights up the exact path!
-            const unitIds = new Set();
+            // Map hops onto exact v2 visual nodes & edges
+            const vnodeIds = new Set();
             const edgeIds = new Set();
-            hops.forEach(hop => unitIds.add(getUnitId(hop.id)));
-
+            hops.forEach(hop => {
+                for (const vId of vnodesByPerson.get(hop.id) || []) vnodeIds.add(vId);
+                for (const eId of internalEdgesByPerson.get(hop.id) || []) edgeIds.add(eId);
+            });
             for (let i = 1; i < hops.length; i++) {
-                const uA = getUnitId(hops[i - 1].id);
-                const uB = getUnitId(hops[i].id);
-                if (uA === uB) continue;
-                const matchEdge = edges.find(
-                    e => (e.fromUnit === uA && e.toUnit === uB) || (e.fromUnit === uB && e.toUnit === uA)
-                );
-                if (matchEdge) edgeIds.add(matchEdge.id);
+                const meta = hops[i].meta;
+                const aId = hops[i - 1].id;
+                const bId = hops[i].id;
+                if (!meta) continue;
+                if (meta.type === 'marriage') {
+                    edgeIds.add(`sp:${meta.marriageId}`);
+                } else if (meta.type === 'child') {
+                    const m = marriageById.get(meta.marriageId);
+                    if (m) {
+                        const childId = m.children.includes(aId) ? aId : bId;
+                        edgeIds.add(`ch:${meta.marriageId}:${childId}`);
+                        edgeIds.add(`sp:${meta.marriageId}`);
+                    }
+                }
             }
 
-            return { hops, unitIds, edgeIds };
+            return { hops, vnodeIds, edgeIds };
         }
 
         function getRandomPersonId() {
-            if (!allPeople.length) return null;
-            return allPeople[Math.floor(Math.random() * allPeople.length)].id;
+            const named = allPeople.filter(p => !p.isAnon);
+            const pool = named.length ? named : allPeople;
+            if (!pool.length) return null;
+            return pool[Math.floor(Math.random() * pool.length)].id;
         }
 
-        function getUnitBounds(unitSet) {
+        function getVNodeBounds(vnodeSet) {
             let minX = Infinity, minY = Infinity, maxBX = -Infinity, maxBY = -Infinity;
-            unitSet.forEach(uId => {
-                const p = positions.get(uId);
-                if (!p) return;
-                if (p.x < minX) minX = p.x;
-                if (p.y < minY) minY = p.y;
-                if (p.x + p.w > maxBX) maxBX = p.x + p.w;
-                if (p.y + p.h > maxBY) maxBY = p.y + p.h;
+            vnodeSet.forEach(vId => {
+                const n = vnodes.get(vId);
+                if (!n) return;
+                if (n.x < minX) minX = n.x;
+                if (n.y < minY) minY = n.y;
+                if (n.x + n.w > maxBX) maxBX = n.x + n.w;
+                if (n.y + n.h > maxBY) maxBY = n.y + n.h;
             });
             if (!isFinite(minX)) return null;
             return { x: minX, y: minY, width: maxBX - minX, height: maxBY - minY };
         }
 
         return {
-            units: peopleList,
+            db,
             allPeople,
-            byUnitId,
             byPersonId,
-            getUnitId,
-            parentUnits,
-            childUnits,
+            marriages: marriageById,
+            parentMarriageOf,
+            husbandMarriages,
+            wifeMarriages,
+            lastMarriageOfWife,
+            isMarriedDaughter,
+            personGen,
+            daughterPlaceholderGen,
+            vnodes,
+            vnodesByPerson,
             edges,
-            positions,
+            edgeById,
             lanes,
+            phantomLanes,
             branchMarkers,
+            siblingDomains,
+            wifeDomains,
+            branchDomains,
+            colCount,
             worldWidth,
             worldHeight,
+            BLOCK_W,
+            BLOCK_H,
+            SPOUSE_GAP,
+            GEN_COL_W,
+            COL_GAP,
             searchPeople,
             getSelectionGraph,
             findShortestPath,
             getRandomPersonId,
-            getUnitBounds,
+            getVNodeBounds,
             stats: {
-                units: peopleList.length,
                 people: allPeople.length,
+                marriages: marriageById.size,
+                branches: branchMarkers.length,
                 generations: colCount
             }
         };
@@ -783,9 +1195,15 @@ window.FamilyGraph = (function() {
     return {
         RELATION_COLORS,
         escapeHtml,
-        toInitials,
-        applyAvatar,
+        isAnonymous,
+        primaryName,
         displayName,
+        formatYears,
+        toInitials,
+        genderBgColor,
+        genderClass,
+        applyAvatar,
+        clearImageCache,
         buildGraph
     };
 })();

@@ -34,7 +34,7 @@
                     </svg>
                     <span>Family Tree</span>
                 </button>
-                <button type="button" id="mode-link" class="mode-btn">
+                <button type="button" id="mode-link" class="mode-btn" title="Find shortest link (or drop a person here)">
                     <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
                         <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/>
                         <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/>
@@ -42,6 +42,14 @@
                     <span>Find Link</span>
                 </button>
             </nav>
+
+            <!-- Floating Circular Power Button (stops server safely after flush/sync) -->
+            <button type="button" id="btn-power" class="power-btn" title="Save, sync & stop server" aria-label="Stop server">
+                <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                    <path d="M12 3v9"/>
+                    <path d="M6.8 6.4a8 8 0 1 0 10.4 0"/>
+                </svg>
+            </button>
         </div>
 
         <div class="topbar-center" id="global-search-wrap">
@@ -72,6 +80,21 @@
         </div>
 
         <div class="topbar-right">
+            <div class="history-btns glass-pill" id="history-btns">
+                <button type="button" id="btn-undo" class="history-btn" title="Undo (⌘Z)" aria-label="Undo" disabled>
+                    <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                        <path d="M9 14 4 9l5-5"/>
+                        <path d="M4 9h10a6 6 0 0 1 0 12h-3"/>
+                    </svg>
+                </button>
+                <button type="button" id="btn-redo" class="history-btn" title="Redo (⌘⇧Z)" aria-label="Redo" disabled>
+                    <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                        <path d="m15 14 5-5-5-5"/>
+                        <path d="M20 9H10a6 6 0 0 0 0 12h3"/>
+                    </svg>
+                </button>
+            </div>
+
             <button type="button" id="btn-random" class="icon-btn" title="Highlight a random person">
                 <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
                     <rect x="3" y="3" width="18" height="18" rx="4"/>
@@ -113,15 +136,17 @@
             </div>
         </div>
 
-        <!-- Overview Hover Portrait Preview -->
+        <!-- Landscape Material Hover People Card -->
         <div id="hover-preview" class="hover-preview is-hidden" aria-hidden="true"></div>
 
         <!-- Bottom-Left Zoom Controls & Line Legend -->
         <div class="tree-controls">
             <div class="legend-pill glass-pill">
-                <span class="legend-item"><span class="legend-swatch his"></span>Father / Son side</span>
-                <span class="legend-item"><span class="legend-swatch her"></span>Mother / Daughter side</span>
-                <span class="legend-item"><span class="legend-swatch bridge"></span>Cross-branch</span>
+                <span class="legend-item"><span class="legend-swatch male"></span>Son</span>
+                <span class="legend-item"><span class="legend-swatch female"></span>Daughter</span>
+                <span class="legend-item"><span class="legend-swatch unknown"></span>Unknown</span>
+                <span class="legend-item"><span class="legend-swatch spouse"></span>Spouse</span>
+                <span class="legend-item"><span class="legend-swatch dashed"></span>Moved / Remarried</span>
             </div>
             <div class="zoom-bar glass-pill">
                 <button type="button" id="btn-zoom-out" class="zoom-btn" title="Zoom out (-)" aria-label="Zoom out">
@@ -134,10 +159,26 @@
             </div>
         </div>
 
-        <!-- Bottom-Center Selection Dock -->
+        <!-- Bottom-Center Pill-Bar (with drag overlay zones) -->
         <div id="selection-dock" class="selection-dock glass-pill is-hidden"></div>
 
-        <div class="tree-hint glass-pill">Click to highlight · Double-click to frame · Drag to pan · Scroll to zoom</div>
+        <!-- Bottom-Right Floating Editing Dock: Trash + New Person -->
+        <div class="fab-dock" id="fab-dock">
+            <button type="button" id="btn-trash" class="trash-btn glass-pill" title="Drag a person, placeholder, or connection line here to delete" aria-label="Trash drop zone">
+                <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                    <path d="M3 6h18"/>
+                    <path d="M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2"/>
+                    <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/>
+                    <path d="M10 11v6M14 11v6"/>
+                </svg>
+            </button>
+            <div id="btn-new-person" class="new-person-btn" role="button" tabindex="0" title="Drag anywhere to add an anonymous person" aria-label="Add new person (drag)">
+                <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                    <path d="M12 5v14M5 12h14"/>
+                </svg>
+                <span>New Person</span>
+            </div>
+        </div>
     </main>
 
     <!-- View 2: Family Link / Shortest Connection Finder -->
@@ -233,8 +274,14 @@
         </div>
     </main>
 
-    <!-- Classic scripts — 100% file:// compatible, zero server or build needed -->
+    <!-- Drag Ghost Layer & Modal / Toast Layers -->
+    <div id="drag-ghost-layer" class="drag-ghost-layer" aria-hidden="true"></div>
+    <div id="modal-root" class="modal-root hidden" role="dialog" aria-modal="true"></div>
+    <div id="toast-root" class="toast-root" aria-live="polite"></div>
+
+    <!-- Classic scripts — 100% static, zero build step needed -->
     <script src="db/data.js"></script>
+    <script src="scripts/data-store.js"></script>
     <script src="scripts/graph.js"></script>
     <script src="scripts/search.js"></script>
     <script src="scripts/tree-view.js"></script>

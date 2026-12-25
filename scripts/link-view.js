@@ -1,8 +1,7 @@
 /* ============================================================================
- * FamilyLink — Connection Finder View Controller
- * Preserves the original zigzag snake row layout, color-coded relation arrows,
- * glowing shadows, Swap button, and click-to-jump-to-tree interaction, while
- * upgrading from DFS to BFS shortest path and pure inline SVG connectors.
+ * FamilyLink v2 — Shortest Connection Finder View Controller
+ * Updated for individual v2 graph model, gender borders, gray nicknames,
+ * ৺ deceased prefix + white halo, and live graph updates after edits.
  * ============================================================================ */
 
 window.FamilyLinkView = (function() {
@@ -12,7 +11,6 @@ window.FamilyLinkView = (function() {
 
     function create(opts) {
         const {
-            graph,
             rootEl,
             fromInput,
             fromClear,
@@ -34,6 +32,7 @@ window.FamilyLinkView = (function() {
             onRouteChange
         } = opts;
 
+        let graph = opts.graph;
         let fromId = null;
         let toId = null;
         let lastResult = null;
@@ -58,12 +57,30 @@ window.FamilyLinkView = (function() {
                 return;
             }
             chipEl.innerHTML = '';
+            chipEl.style.borderColor = person.gender === 'M'
+                ? 'var(--color-male)'
+                : (person.gender === 'F' ? 'var(--color-female)' : 'var(--color-unknown)');
+
             const av = document.createElement('span');
             av.className = 'avatar-box';
-            window.FamilyGraph.applyAvatar(av, person);
+            window.FamilyGraph.applyAvatar(av, person, person.image);
 
             const txt = document.createElement('span');
-            txt.textContent = window.FamilyGraph.displayName(person) + (person.nickname ? ` / ${person.nickname}` : '');
+            const hasReal = !!String(person.name || '').trim();
+            if (hasReal) {
+                txt.textContent = window.FamilyGraph.displayName(person, true);
+                if (person.nickname) {
+                    const n = document.createElement('span');
+                    n.style.color = 'var(--card-nick)';
+                    n.textContent = ` / ${person.nickname}`;
+                    txt.appendChild(n);
+                }
+            } else if (person.nickname) {
+                txt.style.color = 'var(--card-nick)';
+                txt.textContent = window.FamilyGraph.displayName(person, true);
+            } else {
+                txt.textContent = '(Anonymous)';
+            }
 
             chipEl.appendChild(av);
             chipEl.appendChild(txt);
@@ -72,17 +89,17 @@ window.FamilyLinkView = (function() {
 
         function perRowCount() {
             const w = stageEl.clientWidth || window.innerWidth;
-            if (w < 460) return 2;
-            if (w < 760) return 3;
+            if (w < 540) return 2;
+            if (w < 940) return 3;
             return 4;
         }
 
         function buildCard(hop, stepIdx, totalSteps) {
             const person = hop.person;
+            const gCls = `gender-${window.FamilyGraph.genderClass(person.gender)}`;
             const card = document.createElement('div');
-            card.className = 'link-card' + (stepIdx === 0 || stepIdx === totalSteps - 1 ? ' is-endpoint' : '');
+            card.className = `link-card ${gCls}` + (stepIdx === 0 || stepIdx === totalSteps - 1 ? ' is-endpoint' : '');
             card.dataset.personId = person.id;
-            card.dataset.step = String(stepIdx);
             card.title = 'Click to focus in the full Family Tree';
 
             const badge = document.createElement('span');
@@ -92,40 +109,38 @@ window.FamilyLinkView = (function() {
 
             const av = document.createElement('div');
             av.className = 'avatar-box';
-            window.FamilyGraph.applyAvatar(av, person);
+            window.FamilyGraph.applyAvatar(av, person, person.image);
             card.appendChild(av);
 
             const names = document.createElement('div');
             names.className = 'link-card-names';
 
+            const hasReal = !!String(person.name || '').trim();
             const nameEl = document.createElement('div');
-            nameEl.className = 'link-card-name';
-            nameEl.textContent = window.FamilyGraph.displayName(person);
+            nameEl.className = 'link-card-name' + (!hasReal ? ' is-nick-only' : '');
+            nameEl.textContent = window.FamilyGraph.displayName(person, true) || '(Anonymous)';
             names.appendChild(nameEl);
 
-            if (person.nickname) {
+            if (hasReal && person.nickname) {
                 const nickEl = document.createElement('div');
                 nickEl.className = 'link-card-nick';
                 nickEl.textContent = person.nickname;
                 names.appendChild(nickEl);
             }
 
-            const metaParts = [];
-            if (person.gender) metaParts.push(person.gender);
-            if (person.life) metaParts.push(person.life);
-            if (metaParts.length) {
+            const years = window.FamilyGraph.formatYears(person);
+            const metaText = years || person.note || '';
+            if (metaText) {
                 const metaEl = document.createElement('div');
-                metaEl.className = 'link-card-meta' + (person.late ? ' is-late' : '');
-                metaEl.textContent = metaParts.join(', ');
+                metaEl.className = 'link-card-meta' + (person.deceased ? ' is-late' : '');
+                metaEl.textContent = metaText;
                 names.appendChild(metaEl);
             }
 
             card.appendChild(names);
-
             card.addEventListener('click', () => {
                 if (onJumpToPerson) onJumpToPerson(person.id);
             });
-
             return card;
         }
 
@@ -141,7 +156,6 @@ window.FamilyLinkView = (function() {
             svgEl.setAttribute('height', String(h));
             svgEl.setAttribute('viewBox', `0 0 ${w} ${h}`);
 
-            // Unique arrow markers per relation color
             const defs = makeSvg('defs');
             Object.entries(window.FamilyGraph.RELATION_COLORS).forEach(([rel, color]) => {
                 const marker = makeSvg('marker', {
@@ -153,10 +167,7 @@ window.FamilyLinkView = (function() {
                     markerHeight: '6.5',
                     orient: 'auto-start-reverse'
                 });
-                marker.appendChild(makeSvg('path', {
-                    d: 'M 0 1.2 L 9 5 L 0 8.8 L 2.2 5 z',
-                    fill: color
-                }));
+                marker.appendChild(makeSvg('path', { d: 'M 0 1.2 L 9 5 L 0 8.8 L 2.2 5 z', fill: color }));
                 defs.appendChild(marker);
             });
             svgEl.appendChild(defs);
@@ -167,8 +178,8 @@ window.FamilyLinkView = (function() {
             for (let i = 1; i < cards.length; i++) {
                 const fromEl = cards[i - 1];
                 const toEl = cards[i];
-                const rel = hops[i].relation;
-                const color = window.FamilyGraph.RELATION_COLORS[rel] || '#ebc8a6';
+                const rel = hops[i].relation || 'CHILD';
+                const color = window.FamilyGraph.RELATION_COLORS[rel] || '#cf9033';
 
                 const fr = fromEl.getBoundingClientRect();
                 const tr = toEl.getBoundingClientRect();
@@ -194,11 +205,9 @@ window.FamilyLinkView = (function() {
                     const goingRight = tCx > fCx;
                     const sx = goingRight ? fRight + 3 : fLeft - 3;
                     const ex = goingRight ? tLeft - 5 : tRight + 5;
-                    const sy = fCy;
-                    const ey = tCy;
-                    d = `M ${sx} ${sy} L ${ex} ${ey}`;
+                    d = `M ${sx} ${fCy} L ${ex} ${tCy}`;
                     lx = (sx + ex) / 2;
-                    ly = sy - 16;
+                    ly = fCy - 16;
                 } else {
                     const sx = fCx;
                     const sy = fBottom + 4;
@@ -242,20 +251,16 @@ window.FamilyLinkView = (function() {
                 g.appendChild(labelText);
                 svgEl.appendChild(g);
 
-                // Progressive draw animation honoring original LeaderLine draw effect!
                 const skipAnim = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
                 const totalLen = path.getTotalLength();
                 if (skipAnim) {
                     path.style.strokeDasharray = 'none';
                     path.style.strokeDashoffset = '0';
-                    labelBg.style.opacity = '0.96';
-                    labelText.style.opacity = '1';
                 } else {
                     path.style.strokeDasharray = `${totalLen} ${totalLen}`;
                     path.style.strokeDashoffset = String(totalLen);
                     labelBg.style.opacity = '0';
                     labelText.style.opacity = '0';
-
                     const timerId = setTimeout(() => {
                         path.style.strokeDashoffset = '0';
                         labelBg.style.transition = 'opacity 200ms ease 180ms';
@@ -299,12 +304,14 @@ window.FamilyLinkView = (function() {
             showOnTreeBtn.disabled = false;
             const hopCount = result.hops.length - 1;
             const fromPerson = graph.byPersonId.get(fromId);
-            const toPerson = graph.byPersonId.get(toId);
 
             if (hopCount === 0) {
-                summaryEl.innerHTML = `<span class="summary-badge">Same person</span><span>${window.FamilyGraph.escapeHtml(fromPerson.name)}</span>`;
+                summaryEl.innerHTML = `<span class="summary-badge">Same person</span><span>${window.FamilyGraph.escapeHtml(window.FamilyGraph.displayName(fromPerson, true) || '(Anonymous)')}</span>`;
             } else {
-                const chain = result.hops.map(h => window.FamilyGraph.escapeHtml(h.person.name.split(' ')[0])).join(' → ');
+                const chain = result.hops.map(h => {
+                    const label = window.FamilyGraph.primaryName(h.person) || '?';
+                    return window.FamilyGraph.escapeHtml(label.split(' ')[0]);
+                }).join(' → ');
                 summaryEl.innerHTML = `<span class="summary-badge">${hopCount} ${hopCount === 1 ? 'step' : 'steps'}</span><span>${chain}</span>`;
             }
 
@@ -314,13 +321,10 @@ window.FamilyLinkView = (function() {
                 const slice = hops.slice(i, i + perRow);
                 const row = document.createElement('div');
                 row.className = 'link-row' + (slice.length === perRow ? ' is-full' : '');
-                slice.forEach((hop, j) => {
-                    row.appendChild(buildCard(hop, i + j, hops.length));
-                });
+                slice.forEach((hop, j) => row.appendChild(buildCard(hop, i + j, hops.length)));
                 rowsEl.appendChild(row);
             }
 
-            // Measure cards after layout flush, then draw connectors
             const skipAnim = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
             if (skipAnim) {
                 void stageEl.offsetHeight;
@@ -329,9 +333,7 @@ window.FamilyLinkView = (function() {
                 requestAnimationFrame(() => drawConnectors(hops));
             }
 
-            if (updateHash && onRouteChange) {
-                onRouteChange(fromId, toId);
-            }
+            if (updateHash && onRouteChange) onRouteChange(fromId, toId);
         }
 
         function setEndpoints(nextFrom, nextTo, updateHash = true) {
@@ -356,8 +358,7 @@ window.FamilyLinkView = (function() {
             }
         }
 
-        // Wire search pickers
-        window.FamilySearch.create({
+        const fromSearch = window.FamilySearch.create({
             input: fromInput,
             clearBtn: fromClear,
             dropdown: fromDropdown,
@@ -369,7 +370,7 @@ window.FamilyLinkView = (function() {
             }
         });
 
-        window.FamilySearch.create({
+        const toSearch = window.FamilySearch.create({
             input: toInput,
             clearBtn: toClear,
             dropdown: toDropdown,
@@ -380,6 +381,17 @@ window.FamilyLinkView = (function() {
                 renderResult(true);
             }
         });
+
+        function setGraph(nextGraph) {
+            graph = nextGraph;
+            fromSearch.setGraph(nextGraph);
+            toSearch.setGraph(nextGraph);
+            if (fromId && !graph.byPersonId.has(fromId)) fromId = null;
+            if (toId && !graph.byPersonId.has(toId)) toId = null;
+            renderChip(fromChip, fromId);
+            renderChip(toChip, toId);
+            if (!rootEl.classList.contains('is-hidden')) renderResult(false);
+        }
 
         swapBtn.addEventListener('click', () => {
             const tmp = fromId;
@@ -396,9 +408,7 @@ window.FamilyLinkView = (function() {
         });
 
         showOnTreeBtn.addEventListener('click', () => {
-            if (fromId && toId && onShowPathOnTree) {
-                onShowPathOnTree(fromId, toId);
-            }
+            if (fromId && toId && onShowPathOnTree) onShowPathOnTree(fromId, toId);
         });
 
         let resizeTimer = null;
@@ -411,6 +421,7 @@ window.FamilyLinkView = (function() {
         });
 
         return {
+            setGraph,
             setEndpoints,
             redrawIfVisible,
             getEndpoints: () => ({ fromId, toId })
