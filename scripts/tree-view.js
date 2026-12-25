@@ -620,9 +620,64 @@ window.FamilyTreeView = (function() {
             edgesSvg.appendChild(edgesFrag);
 
             // 3. Individual, Anonymous & Placeholder Blocks
+            const childExitCounts = new Map();
+            const wifeExitCounts = new Map();
+            const husbandCountByWife = new Map();
+            graph.edges.forEach(edge => {
+                if (edge.kind === 'child') {
+                    childExitCounts.set(edge.fromV, (childExitCounts.get(edge.fromV) || 0) + 1);
+                } else if (edge.kind === 'spouse') {
+                    wifeExitCounts.set(edge.fromV, (wifeExitCounts.get(edge.fromV) || 0) + 1);
+                    if (edge.wifeId) {
+                        const prev = husbandCountByWife.get(edge.wifeId);
+                        if (prev) {
+                            prev.husbandIds.add(edge.husbandId);
+                            prev.wifeVNodes.add(edge.toV);
+                        } else {
+                            husbandCountByWife.set(edge.wifeId, {
+                                husbandIds: new Set([edge.husbandId]),
+                                wifeVNodes: new Set([edge.toV])
+                            });
+                        }
+                    }
+                }
+            });
+
+            const wifeEntranceHusbandCount = new Map();
+            husbandCountByWife.forEach(info => {
+                if (info.husbandIds.size >= 2) {
+                    info.wifeVNodes.forEach(vId => {
+                        wifeEntranceHusbandCount.set(vId, info.husbandIds.size);
+                    });
+                }
+            });
+
             const nodesFrag = document.createDocumentFragment();
             graph.vnodes.forEach(node => {
                 const el = buildBlockEl(node);
+                const childCount = childExitCounts.get(node.id) || 0;
+                const wifeCount = wifeExitCounts.get(node.id) || 0;
+                const husbandCount = wifeEntranceHusbandCount.get(node.id) || 0;
+                if (childCount >= 1) {
+                    const badge = document.createElement('span');
+                    badge.className = 'exit-count-badge is-child';
+                    badge.textContent = String(childCount);
+                    badge.title = `${childCount} ${childCount === 1 ? 'child' : 'children'}`;
+                    el.appendChild(badge);
+                } else if (wifeCount >= 2) {
+                    const badge = document.createElement('span');
+                    badge.className = 'exit-count-badge is-spouse';
+                    badge.textContent = String(wifeCount);
+                    badge.title = `${wifeCount} wives`;
+                    el.appendChild(badge);
+                }
+                if (husbandCount >= 2) {
+                    const hBadge = document.createElement('span');
+                    hBadge.className = 'exit-count-badge is-entrance is-spouse';
+                    hBadge.textContent = String(husbandCount);
+                    hBadge.title = `${husbandCount} husbands`;
+                    el.appendChild(hBadge);
+                }
                 blockEls.set(node.id, el);
                 nodesFrag.appendChild(el);
             });
