@@ -374,8 +374,8 @@ window.FamilyTreeView = (function() {
                 el.dataset.kind = 'anonymous';
                 el.title = 'Click to edit anonymous person';
             } else {
-                // Regular individual block (no M/F gender marker, border = gender color)
-                el.className = `tree-block ${gCls}`;
+                // Regular individual block (no M/F gender marker; married wife gets red border)
+                el.className = `tree-block ${gCls}` + (node.subCol === 'right' ? ' is-married-wife' : '');
                 el.dataset.kind = 'person';
 
                 const av = document.createElement('div');
@@ -660,7 +660,8 @@ window.FamilyTreeView = (function() {
             const p = node.person;
             if (!p) return;
             const gCls = `gender-${window.FamilyGraph.genderClass(p.gender)}`;
-            previewEl.className = `hover-preview ${gCls} arrow-right`;
+            const wifeCls = node.subCol === 'right' ? ' is-married-wife' : '';
+            previewEl.className = `hover-preview ${gCls}${wifeCls} arrow-right`;
             previewEl.innerHTML = '';
 
             const media = document.createElement('div');
@@ -720,7 +721,7 @@ window.FamilyTreeView = (function() {
         function positionPreview(clientX, clientY) {
             const vw = window.innerWidth;
             const vh = window.innerHeight;
-            const pw = 306;
+            const pw = 283;
             const ph = 120;
             const gap = 16;
 
@@ -782,6 +783,12 @@ window.FamilyTreeView = (function() {
 
             const av = document.createElement('div');
             av.className = 'dock-avatar avatar-box';
+            const isWife = (graph.wifeMarriages.get(person.id) || []).length > 0;
+            av.style.borderColor = isWife
+                ? 'var(--color-spouse)'
+                : (person.gender === 'M'
+                    ? 'var(--color-male)'
+                    : (person.gender === 'F' ? 'var(--color-female)' : 'var(--color-unknown)'));
             window.FamilyGraph.applyAvatar(av, person, person.image);
 
             const text = document.createElement('div');
@@ -824,6 +831,12 @@ window.FamilyTreeView = (function() {
                 `${a} ${a === 1 ? 'ancestor' : 'ancestors'}`,
                 `${d} ${d === 1 ? 'descendant' : 'descendants'}`
             ];
+            if (sel.spouseCount > 1) {
+                parts.push(`${sel.spouseCount} spouses`);
+            } else {
+                const s = sel.siblingCount || 0;
+                parts.push(`${s} ${s === 1 ? 'sibling' : 'siblings'}`);
+            }
             const years = window.FamilyGraph.formatYears(person);
             if (years) parts.push(years);
             else if (person.note) parts.push(person.note);
@@ -878,6 +891,12 @@ window.FamilyTreeView = (function() {
 
             const av = document.createElement('div');
             av.className = 'dock-avatar avatar-box';
+            const fromIsWife = (graph.wifeMarriages.get(fromPerson.id) || []).length > 0;
+            av.style.borderColor = fromIsWife
+                ? 'var(--color-spouse)'
+                : (fromPerson.gender === 'M'
+                    ? 'var(--color-male)'
+                    : (fromPerson.gender === 'F' ? 'var(--color-female)' : 'var(--color-unknown)'));
             window.FamilyGraph.applyAvatar(av, fromPerson, fromPerson.image);
 
             const text = document.createElement('div');

@@ -263,6 +263,11 @@
     border-color: var(--color-unknown);
 }
 
+/* Married wife real block gets red border */
+.tree-block.is-married-wife {
+    border-color: var(--color-spouse);
+}
+
 /* Anonymous Block: transparent background, completely blank body, dashed gender border */
 .tree-block.is-anonymous {
     background: transparent !important;
@@ -469,7 +474,7 @@
     position: fixed;
     z-index: 160;
     pointer-events: none;
-    width: 306px;
+    width: 283px;
     height: 120px;
     display: flex;
     flex-direction: row;
@@ -489,10 +494,11 @@
 .hover-preview.gender-male { border-color: var(--color-male); }
 .hover-preview.gender-female { border-color: var(--color-female); }
 .hover-preview.gender-unknown { border-color: var(--color-unknown); }
+.hover-preview.is-married-wife { border-color: var(--color-spouse); }
 
 .preview-media {
-    width: 38%;
-    height: 100%;
+    width: 90px;
+    height: 120px;
     border-radius: 10px 0 0 10px;
     overflow: hidden;
     flex-shrink: 0;
@@ -511,11 +517,11 @@
 .preview-body {
     flex: 1;
     min-width: 0;
-    padding: 12px 14px;
+    padding: 10px 12px;
     display: flex;
     flex-direction: column;
-    justify-content: center;
-    gap: 3px;
+    justify-content: flex-start;
+    gap: 2px;
 }
 
 .preview-status {
@@ -542,10 +548,10 @@
 }
 
 .preview-name {
-    font-size: 14px;
-    font-weight: 650;
+    font-size: 24px;
+    font-weight: 680;
     color: var(--card-text);
-    line-height: 1.22;
+    line-height: 1.1;
     overflow: hidden;
     display: -webkit-box;
     -webkit-line-clamp: 2;
@@ -595,6 +601,7 @@
 .hover-preview.gender-male .preview-arrow { border-color: var(--color-male); }
 .hover-preview.gender-female .preview-arrow { border-color: var(--color-female); }
 .hover-preview.gender-unknown .preview-arrow { border-color: var(--color-unknown); }
+.hover-preview.is-married-wife .preview-arrow { border-color: var(--color-spouse); }
 
 .hover-preview.arrow-right .preview-arrow {
     right: -7px;
@@ -714,8 +721,8 @@
     display: flex;
     align-items: center;
     gap: 11px;
-    max-width: calc(100vw - 380px);
-    min-width: 310px;
+    max-width: calc(100vw - 320px);
+    min-width: 382px;
     min-height: 48px;
     padding: 6px 10px 6px 8px;
     border-radius: var(--radius-pill);

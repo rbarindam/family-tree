@@ -1040,6 +1040,12 @@ window.FamilyGraph = (function() {
             const highlightedVNodes = new Set([...yellowNodes, ...redNodes]);
             const highlightedEdges = new Set([...yellowEdges, ...redEdges]);
 
+            const spouseCount = directMids.length;
+            const pmIdForSib = parentMarriageOf.get(personId);
+            const siblingCount = pmIdForSib
+                ? Math.max(0, (marriageById.get(pmIdForSib).children || []).length - 1)
+                : 0;
+
             return {
                 focusPersonId: personId,
                 focusVNodes,
@@ -1050,7 +1056,9 @@ window.FamilyGraph = (function() {
                 highlightedVNodes,
                 highlightedEdges,
                 ancestorCount: ancVisited.size,
-                descendantCount: descVisited.size
+                descendantCount: descVisited.size,
+                spouseCount,
+                siblingCount
             };
         }
 
