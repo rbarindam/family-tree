@@ -1055,18 +1055,49 @@ window.FamilyStore = (function() {
             });
         }
 
-        function connectSpouses(personAId, personBIdOrNew) {
+        function connectSpouses(personAId, personBIdOrNew, opts = {}) {
             return applyMutation('Add spouse', (draft) => {
                 const a = draft.people[personAId];
                 if (!a) return { ok: false, error: 'Target person not found.' };
 
                 if (personBIdOrNew === '__NEW__') {
-                    if (a.gender !== 'M') {
-                        return { ok: false, error: 'A new person can only be added as wife to a man.' };
+                    if (!a.gender) {
+                        return { ok: false, error: 'Set gender before adding a spouse.' };
                     }
-                    const wifeId = createAnonymousPerson(draft, 'F');
-                    const mid = ensureMarriage(draft, a.id, wifeId);
-                    return { ok: true, marriageId: mid, spouseId: wifeId };
+                    if (a.gender === 'M') {
+                        const wifeId = createAnonymousPerson(draft, 'F');
+                        const mid = ensureMarriage(draft, a.id, wifeId);
+                        return { ok: true, marriageId: mid, spouseId: wifeId };
+                    }
+
+                    // Adding a new anonymous husband to a woman.
+                    const anchorBranchIdx = findRootBranchIndex(draft, a.id);
+                    const hadPreviousMarriages = getWifeMarriages(draft, a.id).length >= 1;
+                    const husbandId = createAnonymousPerson(draft, 'M');
+                    const placement = opts && opts.husbandBranchPlacement === 'above' ? 'above' : 'below';
+                    const branchEntry = {
+                        id: `b_${husbandId}`,
+                        rootId: husbandId,
+                        label: 'New Branch',
+                        pinnedGen: null
+                    };
+                    if (anchorBranchIdx !== -1) {
+                        const insertIdx = placement === 'above' ? anchorBranchIdx : anchorBranchIdx + 1;
+                        draft.branches.splice(insertIdx, 0, branchEntry);
+                    } else {
+                        draft.branches.push(branchEntry);
+                    }
+
+                    const mid = ensureMarriage(draft, husbandId, a.id);
+                    if (hadPreviousMarriages) {
+                        const wOrder = draft.wifeMarriageOrder[a.id];
+                        const curIdx = wOrder.indexOf(mid);
+                        if (curIdx !== -1 && wOrder.length >= 2) {
+                            wOrder.splice(curIdx, 1);
+                            wOrder.splice(wOrder.length - 1, 0, mid);
+                        }
+                    }
+                    return { ok: true, marriageId: mid, spouseId: husbandId };
                 }
 
                 const b = draft.people[personBIdOrNew];
@@ -1093,7 +1124,16 @@ window.FamilyStore = (function() {
 
                 const hid = a.gender === 'M' ? a.id : b.id;
                 const wid = a.gender === 'F' ? a.id : b.id;
+                const hadPreviousMarriages = getWifeMarriages(draft, wid).length >= 1;
                 const mid = ensureMarriage(draft, hid, wid);
+                if (hadPreviousMarriages) {
+                    const wOrder = draft.wifeMarriageOrder[wid];
+                    const curIdx = wOrder.indexOf(mid);
+                    if (curIdx !== -1 && wOrder.length >= 2) {
+                        wOrder.splice(curIdx, 1);
+                        wOrder.splice(wOrder.length - 1, 0, mid);
+                    }
+                }
                 return { ok: true, marriageId: mid, spouseId: b.id };
             });
         }

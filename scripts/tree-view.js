@@ -1064,8 +1064,8 @@ window.FamilyTreeView = (function() {
                     res.labels[0] = 'Parent';
                     res.reasons[0] = parentAvail.reason || 'No parent slot available.';
                 }
-                res.enabled[1] = target.gender === 'M';
-                res.reasons[1] = target.gender === 'M' ? '' : 'New person can only be added as wife to a man.';
+                res.enabled[1] = !!target.gender;
+                res.reasons[1] = target.gender ? '' : 'Set gender before adding a spouse.';
                 res.enabled[2] = !!target.gender;
                 res.reasons[2] = target.gender ? '' : 'Cannot add children to a person with unknown gender.';
                 return res;
@@ -1581,7 +1581,38 @@ window.FamilyTreeView = (function() {
 
             if (zone === 'spouse') {
                 const dragId = st.source === 'new-person' ? '__NEW__' : st.node.personId;
-                const res = store.connectSpouses(targetId, dragId);
+                const opts = {};
+                if (st.source === 'new-person') {
+                    const target = graph.byPersonId.get(targetId);
+                    if (target && target.gender === 'F') {
+                        const existingMarriages = store.getWifeMarriages(targetId);
+                        let husbandBranchPlacement = 'below';
+                        if (existingMarriages.length === 0) {
+                            const targetVNode = graph.vnodes.get(`person:${targetId}`);
+                            if (targetVNode && graph.branchDomains.length) {
+                                const estNewH = targetVNode.h || 48;
+                                const branchGap = 26;
+                                const curCenterY = targetVNode.y + estNewH / 2;
+                                let bd = graph.branchDomains.find(
+                                    d => targetVNode.y >= d.y - 1 && targetVNode.y <= d.y + d.h + 1
+                                );
+                                if (!bd) {
+                                    bd = graph.branchDomains.reduce((best, d) =>
+                                        Math.abs(d.centerY - curCenterY) < Math.abs(best.centerY - curCenterY) ? d : best
+                                    );
+                                }
+                                const aboveCenterY = bd.y + estNewH / 2;
+                                const belowCenterY = bd.y + bd.h + branchGap + estNewH / 2;
+                                husbandBranchPlacement =
+                                    Math.abs(aboveCenterY - curCenterY) <= Math.abs(belowCenterY - curCenterY)
+                                        ? 'above'
+                                        : 'below';
+                            }
+                        }
+                        opts.husbandBranchPlacement = husbandBranchPlacement;
+                    }
+                }
+                const res = store.connectSpouses(targetId, dragId, opts);
                 if (!res.ok) showErrorModal('Cannot Add Spouse', res.error);
                 return;
             }

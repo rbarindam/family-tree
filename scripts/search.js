@@ -47,6 +47,57 @@ window.FamilySearch = (function() {
             activeIndex = -1;
         }
 
+        function getContextLabel(person) {
+            if (!graph || !person) return '';
+            const pmId = graph.parentMarriageOf && graph.parentMarriageOf.get(person.id);
+            if (pmId) {
+                const pm = graph.marriages && graph.marriages.get(pmId);
+                if (pm) {
+                    const father = pm.husbandId ? graph.byPersonId.get(pm.husbandId) : null;
+                    const mother = pm.wifeId ? graph.byPersonId.get(pm.wifeId) : null;
+                    const fatherName = father && !window.FamilyGraph.isAnonymous(father)
+                        ? window.FamilyGraph.displayName(father, true)
+                        : '';
+                    const motherName = mother && !window.FamilyGraph.isAnonymous(mother)
+                        ? window.FamilyGraph.displayName(mother, true)
+                        : '';
+                    const parentName = fatherName || motherName;
+                    if (parentName) {
+                        const rel = person.gender === 'M'
+                            ? 'son'
+                            : (person.gender === 'F' ? 'daughter' : 'child');
+                        return `(${rel} of ${parentName})`;
+                    }
+                }
+            }
+
+            let cur = person.id;
+            const seen = new Set();
+            const markers = Array.isArray(graph.branchMarkers) ? graph.branchMarkers : [];
+            while (cur && !seen.has(cur)) {
+                seen.add(cur);
+                const bm = markers.find(b => b.rootId === cur);
+                if (bm && bm.label) return `(${bm.label})`;
+                const curPmId = graph.parentMarriageOf && graph.parentMarriageOf.get(cur);
+                if (curPmId) {
+                    const m = graph.marriages && graph.marriages.get(curPmId);
+                    cur = m ? m.husbandId : null;
+                    continue;
+                }
+                const cp = graph.byPersonId && graph.byPersonId.get(cur);
+                if (cp && cp.gender === 'F') {
+                    const wms = graph.wifeMarriages && graph.wifeMarriages.get(cur);
+                    if (wms && wms.length) {
+                        const m = graph.marriages && graph.marriages.get(wms[wms.length - 1]);
+                        cur = m ? m.husbandId : null;
+                        continue;
+                    }
+                }
+                break;
+            }
+            return '';
+        }
+
         function render(query) {
             const trimmed = query.trim();
             if (trimmed.length < 1 || !graph) {
@@ -83,8 +134,18 @@ window.FamilySearch = (function() {
                 const hasReal = !!String(person.name || '').trim();
                 const name = document.createElement('span');
                 name.className = 'search-option-name';
-                if (!hasReal) name.style.color = 'var(--card-nick)';
-                name.textContent = window.FamilyGraph.displayName(person, true);
+                const nameText = document.createElement('span');
+                if (!hasReal) nameText.style.color = 'var(--card-nick)';
+                nameText.textContent = window.FamilyGraph.displayName(person, true);
+                name.appendChild(nameText);
+
+                const ctxLabel = getContextLabel(person);
+                if (ctxLabel) {
+                    const ctx = document.createElement('span');
+                    ctx.className = 'search-option-context';
+                    ctx.textContent = ctxLabel;
+                    name.appendChild(ctx);
+                }
                 text.appendChild(name);
 
                 if (hasReal && person.nickname) {
