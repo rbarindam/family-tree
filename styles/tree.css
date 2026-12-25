@@ -500,14 +500,14 @@
     width: 90px;
     height: 120px;
     border-radius: 10px 0 0 10px;
-    overflow: hidden;
+    overflow: visible;
     flex-shrink: 0;
 }
 
 .preview-media .avatar-box {
     width: 100%;
     height: 100%;
-    border-radius: 0;
+    border-radius: 10px 0 0 10px;
 }
 
 .preview-media .avatar-box[data-initials]::after {
@@ -1060,7 +1060,7 @@
     display: flex;
     align-items: center;
     justify-content: center;
-    overflow: hidden;
+    overflow: visible;
     position: relative;
     cursor: pointer;
     transition: border-color 140ms ease, box-shadow 140ms ease;
@@ -1075,7 +1075,7 @@
 .edit-avatar-drop .avatar-box {
     width: 100%;
     height: 100%;
-    border-radius: 0;
+    border-radius: 10px;
 }
 
 .edit-avatar-drop .avatar-box[data-initials]::after {

@@ -543,7 +543,7 @@ button, input, a {
     position: relative;
     background-size: cover;
     background-position: center 22%;
-    overflow: hidden;
+    overflow: visible;
     flex-shrink: 0;
 }
 
@@ -560,23 +560,21 @@ button, input, a {
     user-select: none;
 }
 
-/* White halo in top-left of avatar for deceased people */
+/* Tilted white oval ring halo overlapping top-left corner for deceased people */
 .avatar-box.is-deceased::before {
     content: "";
     position: absolute;
-    top: -12%;
+    top: -8%;
     left: -12%;
-    width: 62%;
-    height: 62%;
-    background: radial-gradient(
-        circle at 26% 26%,
-        rgba(255, 255, 255, 0.96) 0%,
-        rgba(255, 255, 255, 0.68) 28%,
-        rgba(255, 255, 255, 0.22) 54%,
-        rgba(255, 255, 255, 0) 76%
-    );
+    width: 56%;
+    height: 22%;
+    border-radius: 50%;
+    border: 2.5px solid #ffffff;
+    background: transparent;
+    transform: rotate(-16deg);
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.28);
     pointer-events: none;
-    z-index: 2;
+    z-index: 3;
 }
 
 /* ============================================================================
