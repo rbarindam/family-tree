@@ -70,11 +70,11 @@
                         <span class="eyebrow-dot"></span>
                         Zero Dependencies · Local-First · AI-Skill Ready
                     </div>
-                    <h1>Map multi-branch families. Keep every personal detail private.</h1>
+                    <h1>Map &amp; edit multi-branch families. Keep every personal detail private.</h1>
                     <p class="hero-subtitle">
-                        An interactive, single-canvas family tree explorer with dual-side lineage highlighting,
-                        shortest-path relationship tracing, a lightweight <code>localhost</code> launcher, and
-                        deterministic Python skills built so even tiny on-device models can update your tree safely.
+                        An interactive, single-canvas family tree explorer and visual editor with drag-and-drop
+                        editing, undo/redo, dual-side lineage highlighting, shortest-path relationship tracing,
+                        and a lightweight <code>localhost</code> server with atomic saves and verified sync.
                     </p>
                     <div class="hero-cta">
                         <a class="btn btn-accent" href="#quickstart">Get Started</a>
@@ -83,7 +83,7 @@
                     <div class="hero-meta">
                         <span class="meta-pill"><span class="swatch his"></span> Father / Son lineage</span>
                         <span class="meta-pill"><span class="swatch her"></span> Mother / Daughter lineage</span>
-                        <span class="meta-pill"><span class="swatch bridge"></span> Cross-branch bridges</span>
+                        <span class="meta-pill"><span class="swatch bridge"></span> Moved / Remarried bridges</span>
                     </div>
                 </div>
 
@@ -93,12 +93,12 @@
                         <span>External JS packages</span>
                     </div>
                     <div class="stat-chip">
-                        <strong>2</strong>
-                        <span>Views · Tree &amp; Link</span>
+                        <strong>52</strong>
+                        <span>Demo people · 6 branches</span>
                     </div>
                     <div class="stat-chip">
-                        <strong>7</strong>
-                        <span>Built-in AI skills</span>
+                        <strong>2</strong>
+                        <span>Views · Tree &amp; Link</span>
                     </div>
                     <div class="stat-chip">
                         <strong>100%</strong>
@@ -116,8 +116,8 @@
                         <div class="address-bar">http://localhost:8765/#focus=danielcarter</div>
                         <div class="frame-badge">Sample Demo Data</div>
                     </div>
-                    <button type="button" class="screenshot-btn" data-lightbox="assets/tree-highlight-dark.png" data-caption="Dual-side ancestor and descendant highlighting across 3 interconnected fictional branches (dark theme).">
-                        <img src="assets/tree-highlight-dark.png" alt="Family Tree app highlighting Daniel Carter's ancestors across two branches in blue and violet and descendants through Generation V in dark theme" width="1440" height="860">
+                    <button type="button" class="screenshot-btn" id="hero-preview-btn" data-lightbox="assets/tree-highlight-dark.png" data-caption="Dual-side ancestor and descendant highlighting across the fictional Carter and Okafor branches (automatically switches with the page theme).">
+                        <img id="hero-preview-img" src="assets/tree-highlight-dark.png" data-img-dark="assets/tree-highlight-dark.png" data-img-light="assets/tree-highlight-light.png" alt="Family Tree app highlighting Daniel Carter's ancestors across the Carter and Okafor branches and descendants through Generation V" width="1705" height="1018">
                     </button>
                 </div>
             </div>
@@ -138,15 +138,15 @@
                             <svg class="icon" viewBox="0 0 24 24"><rect x="3" y="4" width="6" height="5" rx="1.5"/><rect x="15" y="3" width="6" height="5" rx="1.5"/><rect x="15" y="16" width="6" height="5" rx="1.5"/><path d="M9 6.5h3c1.5 0 1.5 12 3 12M12 6.5h3"/></svg>
                         </div>
                         <h3>Single-Canvas Full Tree</h3>
-                        <p>Every generation aligns in clean Gen I–V lanes with smooth pan, scroll/pinch zoom, semantic overview zoom, leaf shelves, and hover portrait previews.</p>
+                        <p>Every generation aligns in clean Gen I–V lanes with smooth pan, scroll/pinch zoom, branch headers, unknown-parent placeholders, and deceased status indicators.</p>
                     </article>
 
                     <article class="bento-card">
                         <div class="bento-icon her">
-                            <svg class="icon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M19 5l-2 2M7 17l-2 2"/></svg>
+                            <svg class="icon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17.5 17.5l2 2M19 5l-2 2M7 17l-2 2"/></svg>
                         </div>
                         <h3>Dual-Side Highlighting</h3>
-                        <p>Click any person to trace both paternal and maternal ancestor lineages left and all descendants right — softly dimming unrelated branches with zero DOM redraws.</p>
+                        <p>Click any person to glow both paternal and maternal ancestor lineages left and all descendants right — with a floating action dock for Frame, Find Link, and Edit.</p>
                     </article>
 
                     <article class="bento-card">
@@ -154,7 +154,15 @@
                             <svg class="icon" viewBox="0 0 24 24"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>
                         </div>
                         <h3>Shortest-Path Link Finder</h3>
-                        <p>BFS finds the shortest relationship chain between any two relatives and renders a glowing zigzag diagram with color-coded arrows, Swap, and Highlight on Tree.</p>
+                        <p>BFS finds the shortest relationship chain between any two relatives and renders a snake zigzag diagram with color-coded arrows, Swap, deceased halos, and Highlight on Tree.</p>
+                    </article>
+
+                    <article class="bento-card">
+                        <div class="bento-icon orange">
+                            <svg class="icon" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
+                        </div>
+                        <h3>Drag-and-Drop Visual Editing</h3>
+                        <p>Drag <strong>+ New Person</strong> onto the canvas, connect parents/spouses/children directly, drop onto the Trash button to delete, and step back/forward with <code>⌘Z</code> / <code>⌘⇧Z</code> undo/redo.</p>
                     </article>
 
                     <article class="bento-card">
@@ -162,7 +170,7 @@
                             <svg class="icon" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg>
                         </div>
                         <h3>One-Click Localhost Server</h3>
-                        <p>Double-click <code>Start-Family-Tree.command</code> to start the zero-dependency Python server, wait for readiness, and open <code>http://localhost:8765/</code> automatically.</p>
+                        <p>Double-click <code>Start-Family-Tree.command</code> to launch <code>server.py</code> with atomic saves, portrait auto-resizing (<code>&le;480px</code>), optional <code>--sync-to</code> verified copy, and a Power button to flush &amp; stop.</p>
                     </article>
 
                     <article class="bento-card">
@@ -170,15 +178,7 @@
                             <svg class="icon" viewBox="0 0 24 24"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
                         </div>
                         <h3>Private by Design</h3>
-                        <p>Keep the template public and store personal <code>data.js</code> and portraits in iCloud Drive or any local folder. Branch labels are stored in <code>FAMILY_DB.branches</code> and can be renamed independently of people.</p>
-                    </article>
-
-                    <article class="bento-card">
-                        <div class="bento-icon orange">
-                            <svg class="icon" viewBox="0 0 24 24"><path d="m12 3-1.9 5.8a2 2 0 0 1-1.3 1.3L3 12l5.8 1.9a2 2 0 0 1 1.3 1.3L12 21l1.9-5.8a2 2 0 0 1 1.3-1.3L21 12l-5.8-1.9a2 2 0 0 1-1.3-1.3L12 3z"/></svg>
-                        </div>
-                        <h3>Skills for Even Small Models</h3>
-                        <p>Focused <code>.agents/skills/</code> runbooks wrap a backup-safe, validated Python CLI — turning plain English prompts into one atomic command with automatic undo.</p>
+                        <p>Keep the template public and store personal <code>data.js</code> and portraits in iCloud Drive or any local folder. Branch labels live in <code>FAMILY_DB.branches</code> and stay outside Git.</p>
                     </article>
                 </div>
             </div>
@@ -194,10 +194,11 @@
                 </div>
 
                 <div class="tabs" role="tablist" aria-label="App screenshots">
-                    <button type="button" class="tab-btn is-active" role="tab" aria-selected="true" data-img="assets/tree-highlight-dark.png" data-url="http://localhost:8765/#focus=danielcarter" data-caption="Dual-side highlight: click Daniel Carter to illuminate Carter ancestors, Okafor spouse ancestors (with virtual unnamed root inferring 'Okafor Branch'), and descendants through Generation V.">Lineage Highlight</button>
-                    <button type="button" class="tab-btn" role="tab" aria-selected="false" data-img="assets/tree-dark.png" data-url="http://localhost:8765/#tree" data-caption="Full tree overview (dark theme): 52 fictional relatives across 5 generations, 3 interconnected branches, dashed cross-branch marriages, and crisp initials fallback.">Full Tree · Dark</button>
-                    <button type="button" class="tab-btn" role="tab" aria-selected="false" data-img="assets/tree-light.png" data-url="http://localhost:8765/#tree" data-caption="Full tree overview (light theme): parchment cards on a soft sky canvas with instant system theme matching and manual toggle.">Full Tree · Light</button>
-                    <button type="button" class="tab-btn" role="tab" aria-selected="false" data-img="assets/link-dark.png" data-url="http://localhost:8765/#link/leocarter/freyaweber" data-caption="Find Link (dark theme): 7-step shortest path across Carter and Bennett branches in a snake zigzag with luminous color-coded SVG arrows.">Find Link · Dark</button>
+                    <button type="button" class="tab-btn is-active" role="tab" aria-selected="true" data-img="assets/tree-highlight-dark.png" data-url="http://localhost:8765/#focus=danielcarter" data-caption="Lineage highlight (dark theme): click Daniel Carter to glow Carter ancestors, Okafor spouse ancestors (with virtual unnamed root), and descendants through Generation V — plus the floating Frame / Link / Edit dock.">Highlight · Dark</button>
+                    <button type="button" class="tab-btn" role="tab" aria-selected="false" data-img="assets/tree-highlight-light.png" data-url="http://localhost:8765/#focus=danielcarter" data-caption="Lineage highlight (light theme): identical dual-side highlight on a soft sky canvas with instant system theme matching and manual toggle.">Highlight · Light</button>
+                    <button type="button" class="tab-btn" role="tab" aria-selected="false" data-img="assets/tree-dark.png" data-url="http://localhost:8765/#tree" data-caption="Full tree overview (dark theme): 52 fictional relatives across 5 generations, 6 interconnected branches (Okafor, Park, Carter, Weber, Bennett, Morales), dashed Moved / Remarried links, and the + New Person / Trash editing dock.">Full Tree · Dark</button>
+                    <button type="button" class="tab-btn" role="tab" aria-selected="false" data-img="assets/tree-light.png" data-url="http://localhost:8765/#tree" data-caption="Full tree overview (light theme): parchment cards on a soft sky canvas with crisp gender borders, Undo/Redo, Random, and Fit All controls.">Full Tree · Light</button>
+                    <button type="button" class="tab-btn" role="tab" aria-selected="false" data-img="assets/link-dark.png" data-url="http://localhost:8765/#link/leocarter/freyaweber" data-caption="Find Link (dark theme): 7-step shortest path from Leo Carter to Freya Weber in a snake zigzag with color-coded SVG arrows and deceased halo indicators.">Find Link · Dark</button>
                     <button type="button" class="tab-btn" role="tab" aria-selected="false" data-img="assets/link-light.png" data-url="http://localhost:8765/#link/leocarter/freyaweber" data-caption="Find Link (light theme): click any card to jump back and frame that relative directly on the main canvas.">Find Link · Light</button>
                 </div>
 
@@ -209,12 +210,12 @@
                         <div class="address-bar" id="showcase-url">http://localhost:8765/#focus=danielcarter</div>
                         <div class="frame-badge">Click image to enlarge</div>
                     </div>
-                    <button type="button" class="screenshot-btn" id="showcase-open" data-lightbox="assets/tree-highlight-dark.png" data-caption="Dual-side highlight: click Daniel Carter to illuminate Carter ancestors, Okafor spouse ancestors (with virtual unnamed root inferring 'Okafor Branch'), and descendants through Generation V.">
-                        <img id="showcase-img" src="assets/tree-highlight-dark.png" alt="Family Tree interface showcase" width="1440" height="860">
+                    <button type="button" class="screenshot-btn" id="showcase-open" data-lightbox="assets/tree-highlight-dark.png" data-caption="Lineage highlight (dark theme): click Daniel Carter to glow Carter ancestors, Okafor spouse ancestors (with virtual unnamed root), and descendants through Generation V — plus the floating Frame / Link / Edit dock.">
+                        <img id="showcase-img" src="assets/tree-highlight-dark.png" alt="Family Tree interface showcase" width="1705" height="1018">
                     </button>
                 </div>
                 <p class="showcase-caption" id="showcase-caption">
-                    Dual-side highlight: click Daniel Carter to illuminate Carter ancestors, Okafor spouse ancestors (with virtual unnamed root inferring 'Okafor Branch'), and descendants through Generation V.
+                    Lineage highlight (dark theme): click Daniel Carter to glow Carter ancestors, Okafor spouse ancestors (with virtual unnamed root), and descendants through Generation V — plus the floating Frame / Link / Edit dock.
                 </p>
             </div>
         </section>
@@ -276,12 +277,12 @@
                         </div>
                         <ul class="file-tree">
                             <li><code>index.html</code> <span>Single-page app (Tree &amp; Link)</span></li>
-                            <li><code>scripts/</code> <span>Graph engine, layout, BFS, search</span></li>
+                            <li><code>scripts/</code> <span>Data store, graph engine, editor, BFS, search</span></li>
                             <li><code>styles/</code> <span>Static CSS with dark &amp; light themes</span></li>
-                            <li><code>server.py</code> <span>Zero-dependency localhost server</span></li>
+                            <li><code>server.py</code> <span>Zero-dependency API, photo resize &amp; sync</span></li>
                             <li><code>Start-Family-Tree.command</code> <span>macOS one-click launcher</span></li>
                             <li><code>.agents/skills/</code> <span>7 focused skills + Python CLI</span></li>
-                            <li><code>docs/demo/db/</code> <span>Fictional sample data for previews</span></li>
+                            <li><code>docs/demo/db/</code> <span>Fictional sample data (52 people, 6 branches)</span></li>
                         </ul>
                     </div>
 

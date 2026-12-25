@@ -61,13 +61,34 @@
         }
     ];
 
-    // Theme toggle
+    // Theme toggle + theme-aware hero preview
     const themeBtn = document.getElementById('theme-toggle');
+    const heroPreviewImg = document.getElementById('hero-preview-img');
+    const heroPreviewBtn = document.getElementById('hero-preview-btn');
+
+    function syncHeroPreviewForTheme(theme) {
+        if (!heroPreviewImg) return;
+        const src = theme === 'light'
+            ? heroPreviewImg.dataset.imgLight
+            : heroPreviewImg.dataset.imgDark;
+        if (!src) return;
+        heroPreviewImg.src = src;
+        if (heroPreviewBtn) {
+            heroPreviewBtn.dataset.lightbox = src;
+            heroPreviewBtn.dataset.caption = theme === 'light'
+                ? 'Dual-side ancestor and descendant highlighting across the fictional Carter and Okafor branches (light theme).'
+                : 'Dual-side ancestor and descendant highlighting across the fictional Carter and Okafor branches (dark theme).';
+        }
+    }
+
+    syncHeroPreviewForTheme(document.documentElement.getAttribute('data-theme') === 'light' ? 'light' : 'dark');
+
     if (themeBtn) {
         themeBtn.addEventListener('click', () => {
             const cur = document.documentElement.getAttribute('data-theme') === 'light' ? 'light' : 'dark';
             const next = cur === 'light' ? 'dark' : 'light';
             document.documentElement.setAttribute('data-theme', next);
+            syncHeroPreviewForTheme(next);
             try { localStorage.setItem(THEME_KEY, next); } catch (_) {}
         });
     }
