@@ -416,11 +416,7 @@ window.FamilyTreeView = (function() {
                 if (dragState || isPanning || e.pointerType === 'touch') return;
                 if (node.kind === 'person' && p.isAnon) return;
                 hoveredVNodeId = node.id;
-                showPreview(node, e.clientX, e.clientY);
-            });
-            el.addEventListener('pointermove', (e) => {
-                if (dragState || isPanning || hoveredVNodeId !== node.id) return;
-                positionPreview(e.clientX, e.clientY);
+                showPreview(node, el);
             });
             el.addEventListener('pointerleave', () => {
                 if (hoveredVNodeId === node.id) {
@@ -654,9 +650,9 @@ window.FamilyTreeView = (function() {
         }
 
         // --------------------------------------------------------------------
-        // Landscape Material Hover People Card (left & slightly above cursor)
+        // Landscape Material Hover People Card (anchored to person block)
         // --------------------------------------------------------------------
-        function showPreview(node, clientX, clientY) {
+        function showPreview(node, anchorEl) {
             const p = node.person;
             if (!p) return;
             const gCls = `gender-${window.FamilyGraph.genderClass(p.gender)}`;
@@ -715,32 +711,37 @@ window.FamilyTreeView = (function() {
             previewEl.appendChild(media);
             previewEl.appendChild(body);
             previewEl.appendChild(arrow);
-            positionPreview(clientX, clientY);
+            positionPreview(anchorEl);
         }
 
-        function positionPreview(clientX, clientY) {
+        function positionPreview(anchorEl) {
+            if (!anchorEl) return;
+            const rect = anchorEl.getBoundingClientRect();
+            const anchorMidX = rect.left + rect.width / 2;
+            const anchorMidY = rect.top + rect.height / 2;
+
             const vw = window.innerWidth;
             const vh = window.innerHeight;
             const pw = 283;
             const ph = 120;
-            const gap = 16;
+            const gap = 12;
 
             previewEl.classList.remove('arrow-right', 'arrow-left', 'arrow-top');
 
-            // Default: LEFT side of cursor, slightly HIGHER than middle aligned
-            let left = clientX - pw - gap;
-            let top = clientY - ph * 0.64;
+            // Default: LEFT middle of the person block
+            let left = rect.left - pw - gap;
+            let top = anchorMidY - ph / 2;
             let arrowClass = 'arrow-right';
 
             if (left < 10) {
-                // Flip to RIGHT side of cursor
-                left = clientX + gap;
+                // Flip to RIGHT side of the person block
+                left = rect.right + gap;
                 arrowClass = 'arrow-left';
             }
             if (top < 64) {
-                if (clientY + gap + ph < vh - 10) {
-                    top = clientY + gap;
-                    left = Math.max(10, Math.min(vw - pw - 10, clientX - pw / 2));
+                if (rect.bottom + gap + ph < vh - 10) {
+                    top = rect.bottom + gap;
+                    left = Math.max(10, Math.min(vw - pw - 10, anchorMidX - pw / 2));
                     arrowClass = 'arrow-top';
                 } else {
                     top = 64;
@@ -751,10 +752,10 @@ window.FamilyTreeView = (function() {
 
             previewEl.classList.add(arrowClass);
             if (arrowClass === 'arrow-top') {
-                const ap = Math.max(18, Math.min(pw - 18, clientX - left));
+                const ap = Math.max(18, Math.min(pw - 18, anchorMidX - left));
                 previewEl.style.setProperty('--arrow-pos', `${ap}px`);
             } else {
-                const ap = Math.max(18, Math.min(ph - 18, clientY - top));
+                const ap = Math.max(18, Math.min(ph - 18, anchorMidY - top));
                 previewEl.style.setProperty('--arrow-pos', `${ap}px`);
             }
             previewEl.style.left = `${Math.round(left)}px`;
@@ -2118,7 +2119,11 @@ window.FamilyTreeView = (function() {
                     toast(res.error || 'Could not save changes.', 'error');
                     return;
                 }
+                const hasName = Boolean(String(payload.name || '').trim());
                 closeModal();
+                if (hasName) {
+                    selectPerson(personId);
+                }
             };
 
             saveBtn.addEventListener('click', commitSave);
