@@ -1048,8 +1048,21 @@ window.FamilyTreeView = (function() {
             };
 
             if (draggedItem.source === 'new-person') {
-                res.enabled[0] = false;
-                res.reasons[0] = 'A new person cannot be added as a parent.';
+                const parentAvail = store.getParentSlotAvailability(targetId);
+                res.enabled[0] = parentAvail.canAdd;
+                if (parentAvail.mode === 'father') {
+                    res.labels[0] = 'Father';
+                    res.reasons[0] = '';
+                } else if (parentAvail.mode === 'mother') {
+                    res.labels[0] = 'Mother';
+                    res.reasons[0] = '';
+                } else if (parentAvail.mode === 'both') {
+                    res.labels[0] = 'Parents';
+                    res.reasons[0] = '';
+                } else {
+                    res.labels[0] = 'Parent';
+                    res.reasons[0] = parentAvail.reason || 'No parent slot available.';
+                }
                 res.enabled[1] = target.gender === 'M';
                 res.reasons[1] = target.gender === 'M' ? '' : 'New person can only be added as wife to a man.';
                 res.enabled[2] = !!target.gender;
@@ -1551,6 +1564,20 @@ window.FamilyTreeView = (function() {
         }
 
         function handlePillZoneDrop(st, targetId, zone) {
+            if (zone === 'parent' && st.source === 'new-person') {
+                const res = store.addNewParents(targetId);
+                if (!res.ok) {
+                    showErrorModal('Cannot Add Parent', res.error);
+                    return;
+                }
+                if ((res.mode === 'father' || res.mode === 'mother') && res.slotPersonId) {
+                    openEditDialog(res.slotPersonId);
+                    return;
+                }
+                toast('Added father and mother.', 'success');
+                return;
+            }
+
             if (zone === 'spouse') {
                 const dragId = st.source === 'new-person' ? '__NEW__' : st.node.personId;
                 const res = store.connectSpouses(targetId, dragId);

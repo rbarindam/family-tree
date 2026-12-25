@@ -323,6 +323,93 @@ window.FamilyStore = (function() {
         return pmId;
     }
 
+    function getParentSlotAvailability(db, targetId) {
+        const target = db.people[targetId];
+        if (!target) {
+            return {
+                canAdd: false,
+                mode: 'none',
+                hasParentMarriage: false,
+                fatherAvailable: false,
+                motherAvailable: false,
+                fatherId: null,
+                motherId: null,
+                reason: 'Person not found.'
+            };
+        }
+        const pmId = getParentMarriageId(db, targetId);
+        if (!pmId) {
+            return {
+                canAdd: true,
+                mode: 'both',
+                hasParentMarriage: false,
+                fatherAvailable: true,
+                motherAvailable: true,
+                fatherId: null,
+                motherId: null,
+                reason: ''
+            };
+        }
+        const pm = db.marriages[pmId];
+        const father = pm.husbandId ? db.people[pm.husbandId] : null;
+        const mother = pm.wifeId ? db.people[pm.wifeId] : null;
+        const fatherAvailable = !father || isAnonymousPerson(father);
+        const motherAvailable = !mother || isAnonymousPerson(mother);
+
+        if (fatherAvailable && !motherAvailable) {
+            return {
+                canAdd: true,
+                mode: 'father',
+                hasParentMarriage: true,
+                marriageId: pmId,
+                fatherAvailable: true,
+                motherAvailable: false,
+                fatherId: pm.husbandId || null,
+                motherId: pm.wifeId || null,
+                slotPersonId: pm.husbandId || null,
+                reason: ''
+            };
+        }
+        if (!fatherAvailable && motherAvailable) {
+            return {
+                canAdd: true,
+                mode: 'mother',
+                hasParentMarriage: true,
+                marriageId: pmId,
+                fatherAvailable: false,
+                motherAvailable: true,
+                fatherId: pm.husbandId || null,
+                motherId: pm.wifeId || null,
+                slotPersonId: pm.wifeId || null,
+                reason: ''
+            };
+        }
+        if (fatherAvailable && motherAvailable) {
+            return {
+                canAdd: false,
+                mode: 'none',
+                hasParentMarriage: true,
+                marriageId: pmId,
+                fatherAvailable: true,
+                motherAvailable: true,
+                fatherId: pm.husbandId || null,
+                motherId: pm.wifeId || null,
+                reason: 'Anonymous father and mother slots already exist. Click either to edit.'
+            };
+        }
+        return {
+            canAdd: false,
+            mode: 'none',
+            hasParentMarriage: true,
+            marriageId: pmId,
+            fatherAvailable: false,
+            motherAvailable: false,
+            fatherId: pm.husbandId || null,
+            motherId: pm.wifeId || null,
+            reason: 'Both father and mother are already assigned.'
+        };
+    }
+
     function getOtherParentCandidates(db, { childId, primaryParentId }) {
         // primaryParentId has known gender ('M' or 'F')
         const primary = db.people[primaryParentId];
@@ -861,6 +948,52 @@ window.FamilyStore = (function() {
             });
         }
 
+        function addNewParents(targetId) {
+            const currentAvail = getParentSlotAvailability(db, targetId);
+            if (!currentAvail.canAdd) {
+                return { ok: false, error: currentAvail.reason || 'No parent slot available.' };
+            }
+            if (currentAvail.mode === 'father' || currentAvail.mode === 'mother') {
+                return {
+                    ok: true,
+                    mode: currentAvail.mode,
+                    slotPersonId: currentAvail.slotPersonId,
+                    fatherId: currentAvail.fatherId,
+                    motherId: currentAvail.motherId,
+                    marriageId: currentAvail.marriageId
+                };
+            }
+
+            return applyMutation('Add parents', (draft) => {
+                const target = draft.people[targetId];
+                if (!target) return { ok: false, error: 'Target person not found.' };
+
+                const branchIdx = draft.branches.findIndex(b => b.rootId === targetId);
+                const afterIdx = branchIdx === -1 ? findRootBranchIndex(draft, targetId) : -1;
+
+                const fatherId = createAnonymousPerson(draft, 'M');
+                const motherId = createAnonymousPerson(draft, 'F');
+                const mid = ensureMarriage(draft, fatherId, motherId);
+                if (!draft.marriages[mid].children.includes(targetId)) {
+                    draft.marriages[mid].children.push(targetId);
+                }
+
+                if (branchIdx !== -1) {
+                    const oldBranch = draft.branches[branchIdx];
+                    draft.branches[branchIdx] = {
+                        id: `b_${fatherId}`,
+                        rootId: fatherId,
+                        label: oldBranch.label || 'New Branch',
+                        pinnedGen: Number.isFinite(oldBranch.pinnedGen) ? oldBranch.pinnedGen - 1 : null
+                    };
+                } else {
+                    insertBranchAfter(draft, afterIdx, fatherId, 'New Branch', null);
+                }
+
+                return { ok: true, mode: 'both', fatherId, motherId, marriageId: mid };
+            });
+        }
+
         function connectParentChild(childIdOrNew, primaryParentId, otherParentChoice, parentGen = 0) {
             return applyMutation('Connect parent/child', (draft) => {
                 const primary = draft.people[primaryParentId];
@@ -1131,12 +1264,14 @@ window.FamilyStore = (function() {
             reorderSiblings,
             reorderWives,
             reorderBranch,
+            addNewParents,
             connectParentChild,
             connectSpouses,
             deleteDaughterPlaceholder,
             deleteChildLink,
             deleteMarriage,
             deletePerson,
+            getParentSlotAvailability: (targetId) => getParentSlotAvailability(db, targetId),
             getOtherParentCandidates: (opts2) => getOtherParentCandidates(db, opts2),
             getParentMarriageId: (pid) => getParentMarriageId(db, pid),
             getHusbandMarriages: (hid) => getHusbandMarriages(db, hid),
