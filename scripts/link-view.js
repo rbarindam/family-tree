@@ -321,6 +321,7 @@ window.FamilyLinkView = (function() {
                 const slice = hops.slice(i, i + perRow);
                 const row = document.createElement('div');
                 row.className = 'link-row' + (slice.length === perRow ? ' is-full' : '');
+                row.style.setProperty('--row-cols', String(perRow));
                 slice.forEach((hop, j) => row.appendChild(buildCard(hop, i + j, hops.length)));
                 rowsEl.appendChild(row);
             }

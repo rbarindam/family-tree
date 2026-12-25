@@ -370,7 +370,7 @@ window.FamilyTreeView = (function() {
                 el.appendChild(lbl);
             } else if (p.isAnon) {
                 // Anonymous block: transparent background, completely blank body, dashed gender border
-                el.className = `tree-block is-anonymous ${gCls}`;
+                el.className = `tree-block is-anonymous ${gCls}` + (node.subCol === 'right' ? ' is-married-wife' : '');
                 el.dataset.kind = 'anonymous';
                 el.title = 'Click to edit anonymous person';
             } else {
@@ -2235,17 +2235,19 @@ window.FamilyTreeView = (function() {
                 if (e.target === modalRoot) closeModal();
             });
 
-            // Wheel zoom
+            // Scroll to pan; Control+Scroll (or trackpad pinch) to zoom
             viewport.addEventListener('wheel', (e) => {
                 e.preventDefault();
                 hidePreview();
-                const rect = viewport.getBoundingClientRect();
-                const px = e.clientX - rect.left;
-                const py = e.clientY - rect.top;
-                const factor = e.ctrlKey
-                    ? Math.exp(-e.deltaY * 0.01)
-                    : Math.exp(-e.deltaY * 0.0018);
-                zoomBy(factor, px, py, false);
+                if (e.ctrlKey) {
+                    const rect = viewport.getBoundingClientRect();
+                    const px = e.clientX - rect.left;
+                    const py = e.clientY - rect.top;
+                    const factor = Math.exp(-e.deltaY * 0.01);
+                    zoomBy(factor, px, py, false);
+                } else {
+                    setTransform(tx - e.deltaX, ty - e.deltaY, scale, false);
+                }
             }, { passive: false });
 
             // Canvas pan & pinch
