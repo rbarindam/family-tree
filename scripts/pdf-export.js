@@ -486,10 +486,7 @@ window.FamilyPdfExport = (function() {
                 return null;
             }
             if (highlightSpec.mode === 'path') {
-                if (highlightSpec.pathEdges) {
-                    return highlightSpec.pathEdges.has(edgeId) ? 'path' : null;
-                }
-                return 'path';
+                return null;
             }
             return null;
         };
@@ -556,7 +553,7 @@ window.FamilyPdfExport = (function() {
                     isRed = highlightSpec.redNodes.has(node.id);
                 } else if (highlightSpec.mode === 'path') {
                     isFocus = highlightSpec.focusIds.has(node.personId);
-                    isYellow = !isFocus && (!highlightSpec.pathPersonIds || highlightSpec.pathPersonIds.has(node.personId));
+                    isYellow = false;
                 }
             }
 
