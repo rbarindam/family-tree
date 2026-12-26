@@ -2823,7 +2823,34 @@ window.FamilyTreeView = (function() {
                 targetGraph = window.FamilyGraph.buildGraph(subDb, (pid) => store.getImageUrl(pid));
                 const subSel = targetGraph.getSelectionGraph(activeSelection.personId);
                 if (subSel) {
-                    highlightSpec = { mode: 'person', ...subSel };
+                    const focusP = targetGraph.byPersonId.get(activeSelection.personId);
+                    const directSpouseIds = new Set();
+                    if (focusP) {
+                        const directMids = focusP.gender === 'M'
+                            ? (targetGraph.husbandMarriages.get(focusP.id) || [])
+                            : (focusP.gender === 'F' ? (targetGraph.wifeMarriages.get(focusP.id) || []) : []);
+                        directMids.forEach(mid => {
+                            const m = targetGraph.marriages.get(mid);
+                            if (m) directSpouseIds.add(focusP.gender === 'M' ? m.wifeId : m.husbandId);
+                        });
+                    }
+                    let hasSpouseLineage = false;
+                    subSel.redNodes.forEach(vId => {
+                        const vn = targetGraph.vnodes.get(vId);
+                        if (vn && !directSpouseIds.has(vn.personId)) {
+                            hasSpouseLineage = true;
+                        }
+                    });
+                    highlightSpec = hasSpouseLineage
+                        ? { mode: 'person', ...subSel }
+                        : {
+                            mode: 'person',
+                            focusVNodes: subSel.focusVNodes,
+                            yellowNodes: new Set(),
+                            yellowEdges: new Set(),
+                            redNodes: subSel.redNodes,
+                            redEdges: new Set()
+                        };
                 }
                 const branch = (store.getDb().branches || []).find(b => b.rootId === activeSelection.personId);
                 const rawName = (branch && String(branch.label || '').trim())
