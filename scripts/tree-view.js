@@ -2858,9 +2858,11 @@ window.FamilyTreeView = (function() {
                         };
                 }
                 const branch = (store.getDb().branches || []).find(b => b.rootId === activeSelection.personId);
+                const focusPerson = graph.byPersonId.get(activeSelection.personId);
+                const personLabel = window.FamilyGraph.displayName(focusPerson, false);
                 const rawName = (branch && String(branch.label || '').trim())
                     ? String(branch.label).trim()
-                    : String(activeSelection.personId || 'person');
+                    : (personLabel || String(activeSelection.personId || 'person'));
                 const slug = rawName.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'person';
                 filename = `family-tree-${slug}.pdf`;
             } else if (activeSelection && activeSelection.mode === 'path') {
