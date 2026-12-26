@@ -341,6 +341,37 @@
     pointer-events: none;
 }
 
+.anon-note-label {
+    font-size: 8.6px;
+    font-weight: 520;
+    line-height: 1.15;
+    color: var(--color-unknown);
+    text-align: center;
+    max-width: calc(100% - 10px);
+    overflow: hidden;
+    display: -webkit-box;
+    -webkit-line-clamp: 3;
+    -webkit-box-orient: vertical;
+    word-break: break-word;
+    pointer-events: none;
+}
+
+.tree-block.gender-male .anon-note-label {
+    color: var(--color-male);
+}
+
+.tree-block.gender-female .anon-note-label {
+    color: var(--color-female);
+}
+
+.tree-block.gender-unknown .anon-note-label {
+    color: var(--color-unknown);
+}
+
+.tree-block.is-married-wife .anon-note-label {
+    color: var(--color-spouse);
+}
+
 /* Placeholder Blocks (Married daughter / Remarried wife) */
 .tree-block.is-placeholder {
     background: transparent !important;

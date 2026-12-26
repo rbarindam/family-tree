@@ -394,8 +394,14 @@ window.FamilyTreeView = (function() {
                 el.className = `tree-block is-anonymous ${gCls}` + (node.subCol === 'right' ? ' is-married-wife' : '') + (p.deceased ? ' is-deceased' : '');
                 el.dataset.kind = 'anonymous';
                 el.title = 'Click to edit anonymous person';
+                const anonNote = String(p.note || '').trim();
                 const anonLabel = window.FamilyGraph.getAnonymousSpouseLabel(graph, node);
-                if (anonLabel) {
+                if (anonNote) {
+                    const noteEl = document.createElement('span');
+                    noteEl.className = 'anon-note-label';
+                    noteEl.textContent = anonNote;
+                    el.appendChild(noteEl);
+                } else if (anonLabel) {
                     const lbl = document.createElement('span');
                     lbl.className = 'anon-spouse-label';
                     lbl.textContent = anonLabel;

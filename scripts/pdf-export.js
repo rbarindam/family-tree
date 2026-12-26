@@ -622,8 +622,23 @@ window.FamilyPdfExport = (function() {
                 ctx.stroke();
                 ctx.restore();
 
+                const anonNote = String(p.note || '').trim();
                 const anonLabel = FG.getAnonymousSpouseLabel(targetGraph, node);
-                if (anonLabel) {
+                if (anonNote) {
+                    ctx.save();
+                    ctx.font = `520 8.6px ${palette.font}`;
+                    ctx.fillStyle = borderColor;
+                    ctx.textAlign = 'center';
+                    ctx.textBaseline = 'top';
+                    const noteLines = wrapText(ctx, anonNote, w - 16, 3);
+                    const lh = 10.5;
+                    let ny = y + (h - noteLines.length * lh) / 2;
+                    noteLines.forEach(nl => {
+                        ctx.fillText(nl, x + w / 2, ny);
+                        ny += lh;
+                    });
+                    ctx.restore();
+                } else if (anonLabel) {
                     ctx.save();
                     ctx.font = `650 10.5px ${palette.font}`;
                     ctx.fillStyle = palette.spouse;
