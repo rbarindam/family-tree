@@ -2864,17 +2864,50 @@ window.FamilyTreeView = (function() {
                 const slug = rawName.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'person';
                 filename = `family-tree-${slug}.pdf`;
             } else if (activeSelection && activeSelection.mode === 'path') {
-                const subDb = window.FamilyGraph.buildFilteredSubDb(
-                    store.getDb(),
-                    activeSelection.result.vnodeIds,
-                    activeSelection.result.edgeIds
-                );
+                const rawDb = store.getDb();
+                const res = activeSelection.result;
+                const bridgeVNodes = new Set(res.vnodeIds);
+                const bridgeEdges = new Set(res.edgeIds);
+
+                // Ensure any marriage referenced by a path child edge includes both spouses
+                // so the parent-child connection stays intact in the compacted sub-graph.
+                res.edgeIds.forEach(eId => {
+                    let mid = null;
+                    if (eId.startsWith('sp:')) mid = eId.slice(3);
+                    else if (eId.startsWith('ch:')) mid = eId.slice(3).split(':')[0];
+                    const m = mid ? rawDb.marriages[mid] : null;
+                    if (!m) return;
+                    bridgeVNodes.add(`person:${m.husbandId}`);
+                    bridgeVNodes.add(`person:${m.wifeId}`);
+                    bridgeEdges.add(`sp:${mid}`);
+                });
+
+                const subDb = window.FamilyGraph.buildFilteredSubDb(rawDb, bridgeVNodes, bridgeEdges);
                 targetGraph = window.FamilyGraph.buildGraph(subDb, (pid) => store.getImageUrl(pid));
+
+                const pathPersonIds = new Set((res.hops || []).map(h => h.id));
+                const pathEdges = new Set();
+                targetGraph.edges.forEach(edge => {
+                    if (res.edgeIds.has(edge.id)) pathEdges.add(edge.id);
+                });
+
+                const fromP = graph.byPersonId.get(activeSelection.fromId);
+                const toP = graph.byPersonId.get(activeSelection.toId);
+                const fromName = window.FamilyGraph.displayName(fromP, false) || activeSelection.fromId;
+                const toName = window.FamilyGraph.displayName(toP, false) || activeSelection.toId;
+                const hopCount = Math.max(0, (res.hops ? res.hops.length : 1) - 1);
+                const personSummaryText = `${fromName} → ${toName} · ${hopCount === 0 ? 'Same person' : `${hopCount} ${hopCount === 1 ? 'step' : 'steps'}`}`;
+
                 highlightSpec = {
                     mode: 'path',
-                    focusIds: new Set([activeSelection.fromId, activeSelection.toId])
+                    focusIds: new Set([activeSelection.fromId, activeSelection.toId]),
+                    pathPersonIds,
+                    pathEdges,
+                    personSummaryText
                 };
-                filename = `family-tree-path-${activeSelection.fromId}-${activeSelection.toId}.pdf`;
+
+                const slugifyName = (s, fb) => String(s || fb).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || fb;
+                filename = `family-tree-path-${slugifyName(fromName, activeSelection.fromId)}-to-${slugifyName(toName, activeSelection.toId)}.pdf`;
             }
 
             try {

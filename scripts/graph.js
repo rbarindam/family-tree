@@ -1127,6 +1127,8 @@ window.FamilyGraph = (function() {
                         const childId = m.children.includes(aId) ? aId : bId;
                         edgeIds.add(`ch:${meta.marriageId}:${childId}`);
                         edgeIds.add(`sp:${meta.marriageId}`);
+                        const wVId = wifeVNodeId(meta.marriageId);
+                        if (wVId) vnodeIds.add(wVId);
                     }
                 }
             }
