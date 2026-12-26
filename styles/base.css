@@ -355,9 +355,12 @@ button, input, a {
     height: 17px;
 }
 
+.theme-icon-auto,
+.theme-icon-moon,
 .theme-icon-sun { display: none; }
-:root[data-theme="light"] .theme-icon-moon { display: none; }
-:root[data-theme="light"] .theme-icon-sun { display: inline-block; }
+:root[data-theme-mode="auto"] .theme-icon-auto { display: inline-block; }
+:root[data-theme-mode="light"] .theme-icon-sun { display: inline-block; }
+:root[data-theme-mode="dark"] .theme-icon-moon { display: inline-block; }
 
 /* ============================================================================
  * Search Widget

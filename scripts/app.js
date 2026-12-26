@@ -11,33 +11,56 @@
     const THEME_KEY = 'family-tree-theme';
     const SHUTDOWN_TIMEOUT_MS = 45000;
 
-    function safeGetTheme() {
-        try { return localStorage.getItem(THEME_KEY); } catch (_) { return null; }
+    function safeGetThemeMode() {
+        try {
+            const val = localStorage.getItem(THEME_KEY);
+            return val === 'light' || val === 'dark' || val === 'auto' ? val : 'auto';
+        } catch (_) {
+            return 'auto';
+        }
     }
 
-    function safeSetTheme(value) {
+    function safeSetThemeMode(value) {
         try { localStorage.setItem(THEME_KEY, value); } catch (_) { /* ignore */ }
     }
 
-    function initTheme() {
-        const saved = safeGetTheme();
+    function resolveTheme(mode) {
+        if (mode === 'light' || mode === 'dark') return mode;
         const mq = window.matchMedia ? window.matchMedia('(prefers-color-scheme: light)') : null;
-        const theme = saved || (mq && mq.matches ? 'light' : 'dark');
+        return mq && mq.matches ? 'light' : 'dark';
+    }
+
+    function applyThemeMode(mode) {
+        const theme = resolveTheme(mode);
+        document.documentElement.setAttribute('data-theme-mode', mode);
         document.documentElement.setAttribute('data-theme', theme);
+        const btn = document.getElementById('btn-theme');
+        if (btn) {
+            const label = mode === 'auto'
+                ? 'Theme: Auto (follows system)'
+                : (mode === 'light' ? 'Theme: Light' : 'Theme: Dark');
+            btn.title = label;
+            btn.setAttribute('aria-label', label);
+        }
+    }
+
+    function initTheme() {
+        const mq = window.matchMedia ? window.matchMedia('(prefers-color-scheme: light)') : null;
+        applyThemeMode(safeGetThemeMode());
         if (mq && mq.addEventListener) {
-            mq.addEventListener('change', (e) => {
-                if (!safeGetTheme()) {
-                    document.documentElement.setAttribute('data-theme', e.matches ? 'light' : 'dark');
+            mq.addEventListener('change', () => {
+                if (safeGetThemeMode() === 'auto') {
+                    applyThemeMode('auto');
                 }
             });
         }
     }
 
     function toggleTheme() {
-        const current = document.documentElement.getAttribute('data-theme') === 'light' ? 'light' : 'dark';
-        const next = current === 'light' ? 'dark' : 'light';
-        document.documentElement.setAttribute('data-theme', next);
-        safeSetTheme(next);
+        const current = safeGetThemeMode();
+        const next = current === 'auto' ? 'light' : (current === 'light' ? 'dark' : 'auto');
+        safeSetThemeMode(next);
+        applyThemeMode(next);
     }
 
     function setHashSilent(hash) {

@@ -7,12 +7,15 @@
     <title>Family Tree</title>
     <script>
         (function() {
-            var theme = null;
-            try { theme = localStorage.getItem('family-tree-theme'); } catch (_) {}
-            if (!theme && window.matchMedia) {
-                theme = window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
+            var mode = 'auto';
+            try { mode = localStorage.getItem('family-tree-theme') || 'auto'; } catch (_) {}
+            if (mode !== 'light' && mode !== 'dark') mode = 'auto';
+            var theme = mode;
+            if (mode === 'auto') {
+                theme = (window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches) ? 'light' : 'dark';
             }
-            document.documentElement.setAttribute('data-theme', theme || 'dark');
+            document.documentElement.setAttribute('data-theme-mode', mode);
+            document.documentElement.setAttribute('data-theme', theme);
         })();
     </script>
     <link rel="stylesheet" href="styles/base.css">
@@ -124,7 +127,11 @@
                 <span class="btn-label">PDF</span>
             </button>
 
-            <button type="button" id="btn-theme" class="icon-btn" title="Toggle light / dark theme" aria-label="Toggle theme">
+            <button type="button" id="btn-theme" class="icon-btn" title="Theme: Auto (follows system)" aria-label="Theme: Auto (follows system)">
+                <svg class="icon theme-icon-auto" viewBox="0 0 24 24" aria-hidden="true">
+                    <circle cx="12" cy="12" r="9"/>
+                    <path d="M12 3a9 9 0 0 1 0 18Z" fill="currentColor" stroke="none"/>
+                </svg>
                 <svg class="icon theme-icon-moon" viewBox="0 0 24 24" aria-hidden="true">
                     <path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8Z"/>
                 </svg>
