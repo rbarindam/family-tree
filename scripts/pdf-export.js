@@ -215,7 +215,7 @@ window.FamilyPdfExport = (function() {
         const loaded = new Map();
         const urls = new Set();
         graph.vnodes.forEach(node => {
-            if (node.kind === 'person' && node.person && !node.person.isAnon && node.person.image) {
+            if (node.kind === 'person' && node.person && node.person.image) {
                 urls.add(node.person.image);
             }
         });
@@ -624,7 +624,50 @@ window.FamilyPdfExport = (function() {
 
                 const anonNote = String(p.note || '').trim();
                 const anonLabel = FG.getAnonymousSpouseLabel(targetGraph, node);
-                if (anonNote) {
+                const anonImg = p.image ? imgMap.get(p.image) : null;
+                const hasAnonImg = !!(anonImg && anonImg.naturalWidth > 0 && anonImg.naturalHeight > 0);
+
+                if (hasAnonImg) {
+                    const avX = x + 7;
+                    const avY = y + (h - 34) / 2;
+                    const avSize = 34;
+                    ctx.save();
+                    roundedRectPath(ctx, avX, avY, avSize, avSize, 6);
+                    ctx.clip();
+                    const iw = anonImg.naturalWidth;
+                    const ih = anonImg.naturalHeight;
+                    const sc = Math.max(avSize / iw, avSize / ih);
+                    const sw = avSize / sc;
+                    const sh = avSize / sc;
+                    ctx.drawImage(anonImg, (iw - sw) / 2, (ih - sh) * 0.22, sw, sh, avX, avY, avSize, avSize);
+                    ctx.restore();
+
+                    const tx = avX + avSize + 7;
+                    const maxTW = x + w - 7 - tx;
+                    if (anonNote) {
+                        ctx.save();
+                        ctx.font = `520 8.6px ${palette.font}`;
+                        ctx.fillStyle = borderColor;
+                        ctx.textAlign = 'left';
+                        ctx.textBaseline = 'top';
+                        const noteLines = wrapText(ctx, anonNote, maxTW, 3);
+                        const lh = 10.5;
+                        let ny = y + (h - noteLines.length * lh) / 2;
+                        noteLines.forEach(nl => {
+                            ctx.fillText(nl, tx, ny);
+                            ny += lh;
+                        });
+                        ctx.restore();
+                    } else if (anonLabel) {
+                        ctx.save();
+                        ctx.font = `650 10.5px ${palette.font}`;
+                        ctx.fillStyle = palette.spouse;
+                        ctx.textAlign = 'left';
+                        ctx.textBaseline = 'middle';
+                        ctx.fillText(anonLabel, tx, y + h / 2 + 0.5);
+                        ctx.restore();
+                    }
+                } else if (anonNote) {
                     ctx.save();
                     ctx.font = `520 8.6px ${palette.font}`;
                     ctx.fillStyle = borderColor;

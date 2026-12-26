@@ -391,12 +391,39 @@ window.FamilyTreeView = (function() {
                 el.appendChild(lbl);
             } else if (p.isAnon) {
                 // Anonymous block: transparent background, dashed gender border
-                el.className = `tree-block is-anonymous ${gCls}` + (node.subCol === 'right' ? ' is-married-wife' : '') + (p.deceased ? ' is-deceased' : '');
+                const hasAnonPhoto = store && typeof store.hasImage === 'function' ? store.hasImage(p.id) : false;
+                el.className = `tree-block is-anonymous ${gCls}`
+                    + (node.subCol === 'right' ? ' is-married-wife' : '')
+                    + (p.deceased ? ' is-deceased' : '')
+                    + (hasAnonPhoto ? ' has-photo' : '');
                 el.dataset.kind = 'anonymous';
                 el.title = 'Click to edit anonymous person';
                 const anonNote = String(p.note || '').trim();
                 const anonLabel = window.FamilyGraph.getAnonymousSpouseLabel(graph, node);
-                if (anonNote) {
+
+                if (hasAnonPhoto) {
+                    const av = document.createElement('div');
+                    av.className = 'avatar-box';
+                    window.FamilyGraph.applyAvatar(av, p, p.image);
+                    el.appendChild(av);
+
+                    if (anonNote || anonLabel) {
+                        const info = document.createElement('div');
+                        info.className = 'person-info';
+                        if (anonNote) {
+                            const noteEl = document.createElement('span');
+                            noteEl.className = 'anon-note-label';
+                            noteEl.textContent = anonNote;
+                            info.appendChild(noteEl);
+                        } else if (anonLabel) {
+                            const lbl = document.createElement('span');
+                            lbl.className = 'anon-spouse-label';
+                            lbl.textContent = anonLabel;
+                            info.appendChild(lbl);
+                        }
+                        el.appendChild(info);
+                    }
+                } else if (anonNote) {
                     const noteEl = document.createElement('span');
                     noteEl.className = 'anon-note-label';
                     noteEl.textContent = anonNote;
