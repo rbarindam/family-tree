@@ -1564,6 +1564,26 @@ window.FamilyGraph = (function() {
         return '';
     }
 
+    function formatPersonSummary(person, sel) {
+        if (!person || !sel) return '';
+        const a = sel.ancestorCount || 0;
+        const d = sel.descendantCount || 0;
+        const sp = sel.spouseCount || 0;
+        const s = sel.siblingCount || 0;
+
+        const parts = [
+            a === 0 ? 'branch head' : `${a} ${a === 1 ? 'ancestor' : 'ancestors'}`,
+            `${d} ${d === 1 ? 'descendant' : 'descendants'}`,
+            `${sp} ${sp === 1 ? 'spouse' : 'spouses'}`,
+            `${s} ${s === 1 ? 'sibling' : 'siblings'}`
+        ];
+
+        const years = formatYears(person);
+        if (years) parts.push(years);
+
+        return parts.join(' · ');
+    }
+
     return {
         RELATION_COLORS,
         escapeHtml,
@@ -1579,6 +1599,7 @@ window.FamilyGraph = (function() {
         buildGraph,
         computeBalancedBranchOrder,
         buildFilteredSubDb,
-        getAnonymousSpouseLabel
+        getAnonymousSpouseLabel,
+        formatPersonSummary
     };
 })();

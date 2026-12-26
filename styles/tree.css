@@ -458,6 +458,24 @@
     line-height: 1.16;
 }
 
+.person-name-wrap {
+    position: relative;
+    min-width: 0;
+}
+
+.person-name-wrap.is-deceased::before {
+    content: "৺";
+    position: absolute;
+    top: -4px;
+    left: -5px;
+    font-size: 9.5px;
+    font-weight: bold;
+    line-height: 1;
+    color: var(--card-text);
+    pointer-events: none;
+    z-index: 2;
+}
+
 .person-name {
     font-size: 11.2px;
     font-weight: 580;
@@ -465,6 +483,24 @@
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
+}
+
+.person-name.clamp-2,
+.person-name.clamp-3 {
+    white-space: normal;
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    word-break: break-word;
+}
+
+.person-name.clamp-2 {
+    -webkit-line-clamp: 2;
+    line-height: 1.12;
+}
+
+.person-name.clamp-3 {
+    -webkit-line-clamp: 3;
+    line-height: 1.06;
 }
 
 .person-name.is-nick-only {
@@ -567,7 +603,7 @@
     width: 50px;
     height: 26px;
     border-radius: 50%;
-    border: 2.5px solid #ffffff;
+    border: 3.5px solid #ffffff;
     background: transparent;
     transform: rotate(-16deg);
     box-shadow: 0 1px 3px rgba(0, 0, 0, 0.28);
@@ -655,6 +691,24 @@
     color: var(--color-spouse);
     background: rgba(239, 83, 80, 0.14);
     border: 1px dashed var(--color-spouse);
+}
+
+.preview-name-wrap {
+    position: relative;
+    min-width: 0;
+}
+
+.preview-name-wrap.is-deceased::before {
+    content: "৺";
+    position: absolute;
+    top: -6px;
+    left: -8px;
+    font-size: 15px;
+    font-weight: bold;
+    line-height: 1;
+    color: var(--card-text);
+    pointer-events: none;
+    z-index: 2;
 }
 
 .preview-name {
@@ -901,6 +955,24 @@
     align-items: center;
     gap: 7px;
     min-width: 0;
+}
+
+.dock-title-wrap {
+    position: relative;
+    min-width: 0;
+}
+
+.dock-title-wrap.is-deceased::before {
+    content: "৺";
+    position: absolute;
+    top: -3px;
+    left: -6px;
+    font-size: 10.5px;
+    font-weight: bold;
+    line-height: 1;
+    color: var(--text-primary);
+    pointer-events: none;
+    z-index: 2;
 }
 
 .dock-title {

@@ -98,7 +98,9 @@ window.FamilyLinkView = (function() {
             const person = hop.person;
             const gCls = `gender-${window.FamilyGraph.genderClass(person.gender)}`;
             const card = document.createElement('div');
-            card.className = `link-card ${gCls}` + (stepIdx === 0 || stepIdx === totalSteps - 1 ? ' is-endpoint' : '');
+            card.className = `link-card ${gCls}`
+                + (stepIdx === 0 || stepIdx === totalSteps - 1 ? ' is-endpoint' : '')
+                + (person.deceased ? ' is-deceased' : '');
             card.dataset.personId = person.id;
             card.title = 'Click to focus in the full Family Tree';
 
@@ -116,10 +118,13 @@ window.FamilyLinkView = (function() {
             names.className = 'link-card-names';
 
             const hasReal = !!String(person.name || '').trim();
+            const nameWrap = document.createElement('div');
+            nameWrap.className = 'link-card-name-wrap' + (person.deceased ? ' is-deceased' : '');
             const nameEl = document.createElement('div');
             nameEl.className = 'link-card-name' + (!hasReal ? ' is-nick-only' : '');
-            nameEl.textContent = window.FamilyGraph.displayName(person, true) || '(Anonymous)';
-            names.appendChild(nameEl);
+            nameEl.textContent = window.FamilyGraph.displayName(person, false) || '(Anonymous)';
+            nameWrap.appendChild(nameEl);
+            names.appendChild(nameWrap);
 
             if (hasReal && person.nickname) {
                 const nickEl = document.createElement('div');

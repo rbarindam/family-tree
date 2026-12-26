@@ -73,6 +73,41 @@ window.FamilyPdfExport = (function() {
         return lo > 0 ? text.slice(0, lo) + '…' : '…';
     }
 
+    function wrapText(ctx, text, maxW, maxLines) {
+        const cleaned = String(text || '').trim();
+        if (!cleaned || maxLines <= 1) return cleaned ? [truncateText(ctx, cleaned, maxW)] : [];
+        if (ctx.measureText(cleaned).width <= maxW) return [cleaned];
+
+        const words = cleaned.split(/\s+/);
+        const out = [];
+        let line = '';
+        for (let i = 0; i < words.length; i++) {
+            const word = words[i];
+            const candidate = line ? `${line} ${word}` : word;
+            if (ctx.measureText(candidate).width <= maxW) {
+                line = candidate;
+            } else {
+                if (out.length === maxLines - 1) {
+                    const rest = (line ? `${line} ` : '') + words.slice(i).join(' ');
+                    out.push(truncateText(ctx, rest, maxW));
+                    return out;
+                }
+                if (line) {
+                    out.push(line);
+                    line = word;
+                } else {
+                    out.push(truncateText(ctx, word, maxW));
+                    line = '';
+                }
+            }
+        }
+        if (line) {
+            if (out.length < maxLines) out.push(truncateText(ctx, line, maxW));
+            else out[maxLines - 1] = truncateText(ctx, `${out[maxLines - 1]} ${line}`, maxW);
+        }
+        return out;
+    }
+
     function drawEdge(ctx, edge, color, highlightKind) {
         const { sx, sy, ex, ey, kind, dashed } = edge;
         ctx.save();
@@ -202,10 +237,10 @@ window.FamilyPdfExport = (function() {
         ]);
     }
 
-    function drawFooter(ctx, palette, worldW, y, total, anon) {
+    function drawFooter(ctx, palette, worldW, y, footerH, total, anon, summaryText) {
         ctx.save();
         ctx.fillStyle = palette.bgSurfaceSolid;
-        ctx.fillRect(0, y, worldW, FOOTER_H);
+        ctx.fillRect(0, y, worldW, footerH);
         ctx.strokeStyle = palette.borderStrong;
         ctx.lineWidth = 1;
         ctx.beginPath();
@@ -214,9 +249,23 @@ window.FamilyPdfExport = (function() {
         ctx.stroke();
 
         const fontSize = Math.max(11, Math.min(18, worldW * 0.009));
+        let legendTop = y;
+        let legendH = footerH;
+
+        if (summaryText) {
+            const summaryH = Math.round(fontSize * 1.9);
+            ctx.font = `600 ${Math.max(10.5, fontSize * 0.96)}px ${palette.font}`;
+            ctx.fillStyle = palette.textPrimary;
+            ctx.textAlign = 'left';
+            ctx.textBaseline = 'middle';
+            ctx.fillText(summaryText, 20, y + summaryH / 2 + 1);
+            legendTop = y + summaryH;
+            legendH = footerH - summaryH;
+        }
+
         ctx.font = `560 ${fontSize}px ${palette.font}`;
         ctx.textBaseline = 'middle';
-        const cy = y + FOOTER_H / 2;
+        const cy = legendTop + legendH / 2;
         let x = 20;
 
         const items = [
@@ -347,7 +396,9 @@ window.FamilyPdfExport = (function() {
         const palette = getThemePalette();
         const worldW = Math.max(320, Math.ceil(targetGraph.worldWidth));
         const worldH = Math.max(180, Math.ceil(targetGraph.worldHeight));
-        const totalH = worldH + FOOTER_H;
+        const personSummaryText = (highlightSpec && highlightSpec.personSummaryText) || '';
+        const footerH = personSummaryText ? FOOTER_H + 26 : FOOTER_H;
+        const totalH = worldH + footerH;
 
         let dpr = DEFAULT_DPR;
         if (worldW * dpr > MAX_CANVAS_DIM) dpr = MAX_CANVAS_DIM / worldW;
@@ -642,26 +693,37 @@ window.FamilyPdfExport = (function() {
                 const tx = avX + avSize + 7;
                 const maxTW = x + w - 7 - tx;
                 const hasRealName = !!String(p.name || '').trim();
+                const hasNick = hasRealName && !!p.nickname;
+                const years = FG.formatYears(p);
+                const metaText = years || p.note || '';
+                const hasMeta = !!metaText;
+                const maxNameLines = (!hasNick && !hasMeta) ? 3 : ((!hasNick || !hasMeta) ? 2 : 1);
+
+                const nameFont = `600 11.2px ${palette.font}`;
+                const nameColor = hasRealName ? palette.cardText : palette.cardNick;
+                ctx.font = nameFont;
+                const nameLines = wrapText(ctx, FG.displayName(p, false), maxTW, maxNameLines);
+
                 const lines = [];
-                lines.push({
-                    text: FG.displayName(p, true),
-                    font: `600 11.2px ${palette.font}`,
-                    color: hasRealName ? palette.cardText : palette.cardNick,
-                    lh: 13
-                });
-                if (hasRealName && p.nickname) {
+                nameLines.forEach(nl => {
                     lines.push({
-                        text: p.nickname,
+                        text: nl,
+                        font: nameFont,
+                        color: nameColor,
+                        lh: maxNameLines === 3 ? 12.2 : 13
+                    });
+                });
+                if (hasNick) {
+                    lines.push({
+                        text: truncateText(ctx, p.nickname, maxTW),
                         font: `540 9.4px ${palette.font}`,
                         color: palette.cardNick,
                         lh: 11.5
                     });
                 }
-                const years = FG.formatYears(p);
-                const metaText = years || p.note || '';
-                if (metaText) {
+                if (hasMeta) {
                     lines.push({
-                        text: metaText,
+                        text: truncateText(ctx, metaText, maxTW),
                         font: `520 8.6px ${palette.font}`,
                         color: p.deceased ? palette.cardLate : palette.cardMeta,
                         lh: 11
@@ -669,13 +731,19 @@ window.FamilyPdfExport = (function() {
                 }
                 const blockTextH = lines.reduce((acc, l) => acc + l.lh, 0);
                 let ly = y + (h - blockTextH) / 2;
+                const nameTopY = ly;
                 ctx.save();
                 ctx.textAlign = 'left';
                 ctx.textBaseline = 'top';
+                if (p.deceased) {
+                    ctx.font = `600 9.5px ${palette.font}`;
+                    ctx.fillStyle = nameColor;
+                    ctx.fillText('৺', tx - 5, nameTopY - 5);
+                }
                 lines.forEach(l => {
                     ctx.font = l.font;
                     ctx.fillStyle = l.color;
-                    ctx.fillText(truncateText(ctx, l.text, maxTW), tx, ly);
+                    ctx.fillText(l.text, tx, ly);
                     ly += l.lh;
                 });
                 ctx.restore();
@@ -697,10 +765,10 @@ window.FamilyPdfExport = (function() {
             }
         });
 
-        // 5. Footer bar (legends + total people / anonymous count)
+        // 5. Footer bar (optional person counts + legends + total people / anonymous count)
         const total = targetGraph.stats ? targetGraph.stats.people : targetGraph.allPeople.length;
         const anon = targetGraph.stats ? targetGraph.stats.anonymous : targetGraph.allPeople.filter(p => p.isAnon).length;
-        drawFooter(ctx, palette, worldW, worldH, total, anon);
+        drawFooter(ctx, palette, worldW, worldH, footerH, total, anon, personSummaryText);
 
         // 6. Encode JPEG -> wrap in PDF 1.4 -> trigger download
         const jpegBlob = await new Promise((resolve, reject) => {

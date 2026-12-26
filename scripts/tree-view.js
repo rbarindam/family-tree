@@ -414,21 +414,28 @@ window.FamilyTreeView = (function() {
                 info.className = 'person-info';
 
                 const hasRealName = !!String(p.name || '').trim();
-                const nameEl = document.createElement('div');
-                nameEl.className = 'person-name' + (!hasRealName ? ' is-nick-only' : '');
-                nameEl.textContent = window.FamilyGraph.displayName(p, true);
-                info.appendChild(nameEl);
+                const hasNick = hasRealName && !!p.nickname;
+                const years = window.FamilyGraph.formatYears(p);
+                const metaText = years || p.note || '';
+                const hasMeta = !!metaText;
+                const clampCls = (!hasNick && !hasMeta) ? ' clamp-3' : ((!hasNick || !hasMeta) ? ' clamp-2' : '');
 
-                if (hasRealName && p.nickname) {
+                const nameWrap = document.createElement('div');
+                nameWrap.className = 'person-name-wrap' + (p.deceased ? ' is-deceased' : '');
+                const nameEl = document.createElement('div');
+                nameEl.className = 'person-name' + (!hasRealName ? ' is-nick-only' : '') + clampCls;
+                nameEl.textContent = window.FamilyGraph.displayName(p, false);
+                nameWrap.appendChild(nameEl);
+                info.appendChild(nameWrap);
+
+                if (hasNick) {
                     const nickEl = document.createElement('div');
                     nickEl.className = 'person-nick';
                     nickEl.textContent = p.nickname;
                     info.appendChild(nickEl);
                 }
 
-                const years = window.FamilyGraph.formatYears(p);
-                const metaText = years || p.note || '';
-                if (metaText) {
+                if (hasMeta) {
                     const metaEl = document.createElement('div');
                     metaEl.className = 'person-meta' + (p.deceased ? ' is-late' : '');
                     metaEl.textContent = metaText;
@@ -784,10 +791,13 @@ window.FamilyTreeView = (function() {
             }
 
             const hasRealName = !!String(p.name || '').trim();
+            const nameWrap = document.createElement('div');
+            nameWrap.className = 'preview-name-wrap' + (p.deceased ? ' is-deceased' : '');
             const nameEl = document.createElement('div');
             nameEl.className = 'preview-name' + (!hasRealName ? ' is-nick-only' : '');
-            nameEl.textContent = window.FamilyGraph.displayName(p, true) || '(Unnamed)';
-            body.appendChild(nameEl);
+            nameEl.textContent = window.FamilyGraph.displayName(p, false) || '(Unnamed)';
+            nameWrap.appendChild(nameEl);
+            body.appendChild(nameWrap);
 
             if (hasRealName && p.nickname) {
                 const nickEl = document.createElement('div');
@@ -904,11 +914,14 @@ window.FamilyTreeView = (function() {
             const titleRow = document.createElement('div');
             titleRow.className = 'dock-title-row';
 
+            const titleWrap = document.createElement('div');
+            titleWrap.className = 'dock-title-wrap' + (person.deceased ? ' is-deceased' : '');
+
             const title = document.createElement('div');
             title.className = 'dock-title';
             const hasReal = !!String(person.name || '').trim();
             if (hasReal) {
-                title.textContent = window.FamilyGraph.displayName(person, true);
+                title.textContent = window.FamilyGraph.displayName(person, false);
                 if (person.nickname) {
                     const sep = document.createElement('span');
                     sep.className = 'dock-nick';
@@ -917,11 +930,12 @@ window.FamilyTreeView = (function() {
                 }
             } else if (person.nickname) {
                 title.className = 'dock-title dock-nick';
-                title.textContent = window.FamilyGraph.displayName(person, true);
+                title.textContent = window.FamilyGraph.displayName(person, false);
             } else {
                 title.textContent = '(Anonymous)';
             }
-            titleRow.appendChild(title);
+            titleWrap.appendChild(title);
+            titleRow.appendChild(titleWrap);
 
             if (viaPlaceholder) {
                 const phBadge = document.createElement('span');
@@ -932,22 +946,7 @@ window.FamilyTreeView = (function() {
 
             const sub = document.createElement('div');
             sub.className = 'dock-sub';
-            const a = sel.ancestorCount;
-            const d = sel.descendantCount;
-            const parts = [
-                `${a} ${a === 1 ? 'ancestor' : 'ancestors'}`,
-                `${d} ${d === 1 ? 'descendant' : 'descendants'}`
-            ];
-            if (sel.spouseCount > 1) {
-                parts.push(`${sel.spouseCount} spouses`);
-            } else {
-                const s = sel.siblingCount || 0;
-                parts.push(`${s} ${s === 1 ? 'sibling' : 'siblings'}`);
-            }
-            const years = window.FamilyGraph.formatYears(person);
-            if (years) parts.push(years);
-            else if (person.note) parts.push(person.note);
-            sub.textContent = parts.join(' · ');
+            sub.textContent = window.FamilyGraph.formatPersonSummary(person, sel, graph);
 
             text.appendChild(titleRow);
             text.appendChild(sub);
@@ -2715,10 +2714,13 @@ window.FamilyTreeView = (function() {
                     const info = document.createElement('div');
                     info.className = 'person-info';
                     const hasRealName = !!String(p.name || '').trim();
+                    const nameWrap = document.createElement('div');
+                    nameWrap.className = 'person-name-wrap' + (p.deceased ? ' is-deceased' : '');
                     const nameEl = document.createElement('div');
                     nameEl.className = 'person-name' + (!hasRealName ? ' is-nick-only' : '');
-                    nameEl.textContent = window.FamilyGraph.displayName(p, true);
-                    info.appendChild(nameEl);
+                    nameEl.textContent = window.FamilyGraph.displayName(p, false);
+                    nameWrap.appendChild(nameEl);
+                    info.appendChild(nameWrap);
 
                     if (hasRealName && p.nickname) {
                         const nickEl = document.createElement('div');
@@ -2841,15 +2843,18 @@ window.FamilyTreeView = (function() {
                             hasSpouseLineage = true;
                         }
                     });
+                    const focusPerson = graph.byPersonId.get(activeSelection.personId);
+                    const personSummaryText = window.FamilyGraph.formatPersonSummary(focusPerson, activeSelection.sel, graph);
                     highlightSpec = hasSpouseLineage
-                        ? { mode: 'person', ...subSel }
+                        ? { mode: 'person', ...subSel, personSummaryText }
                         : {
                             mode: 'person',
                             focusVNodes: subSel.focusVNodes,
                             yellowNodes: new Set(),
                             yellowEdges: new Set(),
                             redNodes: subSel.redNodes,
-                            redEdges: new Set()
+                            redEdges: new Set(),
+                            personSummaryText
                         };
                 }
                 const branch = (store.getDb().branches || []).find(b => b.rootId === activeSelection.personId);

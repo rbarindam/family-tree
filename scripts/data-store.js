@@ -34,21 +34,20 @@ window.FamilyStore = (function() {
         return out;
     }
 
-    function generatePersonId(db, nameHint = '') {
-        const base = slugify(nameHint) || 'anon';
-        let candidate = `${base}_${randomToken(5)}`;
+    function generatePersonId(db) {
+        let candidate = `p_${randomToken(8)}`;
         while (db.people[candidate]) {
-            candidate = `${base}_${randomToken(6)}`;
+            candidate = `p_${randomToken(8)}`;
         }
         return candidate;
     }
 
-    function generateMarriageId(db, hid, wid) {
-        const base = `m_${slugify(hid).slice(0, 14) || 'h'}_${slugify(wid).slice(0, 14) || 'w'}`;
-        if (!db.marriages[base]) return base;
-        let idx = 2;
-        while (db.marriages[`${base}_${idx}`]) idx++;
-        return `${base}_${idx}`;
+    function generateMarriageId(db) {
+        let candidate = `m_${randomToken(8)}`;
+        while (db.marriages[candidate]) {
+            candidate = `m_${randomToken(8)}`;
+        }
+        return candidate;
     }
 
     function suggestBranchLabel(name) {
