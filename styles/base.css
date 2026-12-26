@@ -412,7 +412,24 @@ button, input, a {
     padding: 0;
 }
 
-.search-input::placeholder { color: var(--text-muted); }
+.search-input::placeholder {
+    color: var(--text-muted);
+    user-select: none;
+    -webkit-user-select: none;
+}
+
+button,
+a,
+.btn,
+.icon-btn,
+.nav-tab,
+.search-kbd,
+.legend-pill,
+.legend-item,
+.print-legend {
+    user-select: none;
+    -webkit-user-select: none;
+}
 
 .search-kbd {
     margin-right: 11px;
