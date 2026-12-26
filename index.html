@@ -107,11 +107,21 @@
                 <span class="btn-label">Random</span>
             </button>
 
-            <button type="button" id="btn-fit" class="icon-btn" title="Fit entire tree on screen (0)">
+            <button type="button" id="btn-arrange" class="icon-btn" title="Reorder branches to minimize and balance dashed lines">
                 <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
-                    <path d="M4 9V5a1 1 0 0 1 1-1h4M20 9V5a1 1 0 0 0-1-1h-4M4 15v4a1 1 0 0 0 1 1h4M20 15v4a1 1 0 0 1-1 1h-4"/>
+                    <path d="M3 6h10M3 12h6M3 18h10"/>
+                    <path d="M17 4v16m0 0-3-3m3 3 3-3"/>
                 </svg>
-                <span class="btn-label">Fit All</span>
+                <span class="btn-label">Arrange</span>
+            </button>
+
+            <button type="button" id="btn-print-pdf" class="icon-btn" title="Export tree to PDF (full or currently highlighted tree)" aria-label="Export PDF">
+                <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                    <path d="M6 9V3h12v6"/>
+                    <path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/>
+                    <rect x="6" y="14" width="12" height="7" rx="1"/>
+                </svg>
+                <span class="btn-label">PDF</span>
             </button>
 
             <button type="button" id="btn-theme" class="icon-btn" title="Toggle light / dark theme" aria-label="Toggle theme">
@@ -148,14 +158,17 @@
                 <span class="legend-item"><span class="legend-swatch spouse"></span>Spouse</span>
                 <span class="legend-item"><span class="legend-swatch dashed"></span>Moved / Remarried</span>
             </div>
-            <div class="zoom-bar glass-pill">
-                <button type="button" id="btn-zoom-out" class="zoom-btn" title="Zoom out (-)" aria-label="Zoom out">
-                    <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"/></svg>
-                </button>
-                <button type="button" id="zoom-pct" class="zoom-pct" title="Reset to Fit All (0)">100%</button>
-                <button type="button" id="btn-zoom-in" class="zoom-btn" title="Zoom in (+)" aria-label="Zoom in">
-                    <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
-                </button>
+            <div class="zoom-row">
+                <div class="zoom-bar glass-pill">
+                    <button type="button" id="btn-zoom-out" class="zoom-btn" title="Zoom out (-)" aria-label="Zoom out">
+                        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"/></svg>
+                    </button>
+                    <button type="button" id="zoom-pct" class="zoom-pct" title="Click for 100% · click again to Fit All (0)">100%</button>
+                    <button type="button" id="btn-zoom-in" class="zoom-btn" title="Zoom in (+)" aria-label="Zoom in">
+                        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+                    </button>
+                </div>
+                <div id="counts-pill" class="counts-pill glass-pill" title="Total people / anonymous (placeholders excluded)"></div>
             </div>
         </div>
 
@@ -279,10 +292,14 @@
     <div id="modal-root" class="modal-root hidden" role="dialog" aria-modal="true"></div>
     <div id="toast-root" class="toast-root" aria-live="polite"></div>
 
+    <!-- Dedicated Print / PDF Export Sheet -->
+    <div id="print-sheet" class="print-sheet" aria-hidden="true"></div>
+
     <!-- Classic scripts — 100% static, zero build step needed -->
     <script src="db/data.js"></script>
     <script src="scripts/data-store.js"></script>
     <script src="scripts/graph.js"></script>
+    <script src="scripts/pdf-export.js"></script>
     <script src="scripts/search.js"></script>
     <script src="scripts/tree-view.js"></script>
     <script src="scripts/link-view.js"></script>

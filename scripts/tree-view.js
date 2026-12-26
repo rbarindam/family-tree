@@ -27,6 +27,8 @@ window.FamilyTreeView = (function() {
             nodesEl,
             previewEl,
             zoomPctEl,
+            countsPillEl,
+            printSheetEl,
             dockEl,
             trashBtn,
             newPersonBtn,
@@ -137,6 +139,25 @@ window.FamilyTreeView = (function() {
                 0.95,
                 animate
             );
+        }
+
+        function setZoom(targetScale, animate = true) {
+            const clamped = Math.max(MIN_SCALE, Math.min(MAX_SCALE, targetScale));
+            const vw = viewport.clientWidth || window.innerWidth;
+            const vh = viewport.clientHeight || window.innerHeight;
+            const px = vw / 2;
+            const py = vh / 2;
+            const wx = (px - tx) / scale;
+            const wy = (py - ty) / scale;
+            setTransform(px - wx * clamped, py - wy * clamped, clamped, animate);
+        }
+
+        function updateCountsPill() {
+            if (!countsPillEl || !graph) return;
+            const total = graph.stats ? graph.stats.people : graph.allPeople.length;
+            const anon = graph.stats ? graph.stats.anonymous : graph.allPeople.filter(p => p.isAnon).length;
+            countsPillEl.innerHTML = `<span>${total}</span><span class="count-sep">/</span><span class="count-anon">${anon}</span>`;
+            countsPillEl.title = `${total} total people / ${anon} anonymous (placeholders excluded)`;
         }
 
         function frameVNodeSet(vnodeSet, animate = true) {
@@ -369,13 +390,20 @@ window.FamilyTreeView = (function() {
                 lbl.textContent = node.placeholderText;
                 el.appendChild(lbl);
             } else if (p.isAnon) {
-                // Anonymous block: transparent background, completely blank body, dashed gender border
-                el.className = `tree-block is-anonymous ${gCls}` + (node.subCol === 'right' ? ' is-married-wife' : '');
+                // Anonymous block: transparent background, dashed gender border
+                el.className = `tree-block is-anonymous ${gCls}` + (node.subCol === 'right' ? ' is-married-wife' : '') + (p.deceased ? ' is-deceased' : '');
                 el.dataset.kind = 'anonymous';
                 el.title = 'Click to edit anonymous person';
+                const anonLabel = window.FamilyGraph.getAnonymousSpouseLabel(graph, node);
+                if (anonLabel) {
+                    const lbl = document.createElement('span');
+                    lbl.className = 'anon-spouse-label';
+                    lbl.textContent = anonLabel;
+                    el.appendChild(lbl);
+                }
             } else {
                 // Regular individual block (no M/F gender marker; married wife gets red border)
-                el.className = `tree-block ${gCls}` + (node.subCol === 'right' ? ' is-married-wife' : '');
+                el.className = `tree-block ${gCls}` + (node.subCol === 'right' ? ' is-married-wife' : '') + (p.deceased ? ' is-deceased' : '');
                 el.dataset.kind = 'person';
 
                 const av = document.createElement('div');
@@ -683,6 +711,7 @@ window.FamilyTreeView = (function() {
             });
             nodesEl.innerHTML = '';
             nodesEl.appendChild(nodesFrag);
+            updateCountsPill();
         }
 
         function setGraph(nextGraph) {
@@ -712,15 +741,37 @@ window.FamilyTreeView = (function() {
             if (!p) return;
             const gCls = `gender-${window.FamilyGraph.genderClass(p.gender)}`;
             const wifeCls = node.subCol === 'right' ? ' is-married-wife' : '';
-            previewEl.className = `hover-preview ${gCls}${wifeCls} arrow-right`;
+            const decCls = p.deceased ? ' is-deceased' : '';
+            previewEl.className = `hover-preview ${gCls}${wifeCls}${decCls} arrow-right`;
             previewEl.innerHTML = '';
 
             const media = document.createElement('div');
             media.className = 'preview-media';
-            const av = document.createElement('div');
-            av.className = 'avatar-box';
-            window.FamilyGraph.applyAvatar(av, p, p.image);
-            media.appendChild(av);
+
+            const mountFallbackAvatar = () => {
+                media.innerHTML = '';
+                media.classList.add('is-no-photo');
+                const av = document.createElement('div');
+                av.className = 'avatar-box';
+                av.style.backgroundColor = window.FamilyGraph.genderBgColor(p.gender);
+                av.setAttribute('data-initials', window.FamilyGraph.toInitials(p));
+                media.appendChild(av);
+            };
+
+            if (p.image) {
+                const img = document.createElement('img');
+                img.className = 'preview-photo';
+                img.alt = '';
+                img.decoding = 'async';
+                img.onerror = () => {
+                    mountFallbackAvatar();
+                    positionPreview(anchorEl);
+                };
+                img.src = p.image;
+                media.appendChild(img);
+            } else {
+                mountFallbackAvatar();
+            }
 
             const body = document.createElement('div');
             body.className = 'preview-body';
@@ -2439,11 +2490,380 @@ window.FamilyTreeView = (function() {
         wireEvents();
         fitAll(false);
 
+        // --------------------------------------------------------------------
+        // Balanced Branch Reorder Optimizer & Vector PDF Printing
+        // --------------------------------------------------------------------
+        function formatPxCompact(px) {
+            return px >= 1000 ? `${(px / 1000).toFixed(1)}k px` : `${Math.round(px)} px`;
+        }
+
+        function optimizeBranches() {
+            const result = window.FamilyGraph.computeBalancedBranchOrder(graph);
+            if (!result) {
+                toast('No cross-branch dashed lines to optimize.', 'info');
+                return;
+            }
+            if (!result.changed) {
+                toast(
+                    `Branches are already well balanced (total ${formatPxCompact(result.before.total)}, longest ${formatPxCompact(result.before.max)}).`,
+                    'info',
+                    3200
+                );
+                return;
+            }
+            const res = store.setBranchOrder(result.orderedRootIds);
+            if (!res.ok) {
+                toast(res.error || 'Could not reorder branches.', 'error');
+                return;
+            }
+            fitAll(true);
+            toast(
+                `Branches arranged: total ${formatPxCompact(result.before.total)} → ${formatPxCompact(result.after.total)}, longest ${formatPxCompact(result.before.max)} → ${formatPxCompact(result.after.max)}.`,
+                'ok',
+                4200
+            );
+        }
+
+        function renderPrintSheet(targetGraph, highlightSpec) {
+            if (!printSheetEl) return [];
+            printSheetEl.innerHTML = '';
+
+            const stage = document.createElement('div');
+            stage.className = 'print-stage';
+
+            // Conservative landscape printable area (A4 & US Letter minus 8mm margins & footer)
+            const targetW = 960;
+            const targetH = 630;
+            const printScale = Math.min(1, targetW / targetGraph.worldWidth, targetH / targetGraph.worldHeight);
+            const scaledW = Math.ceil(targetGraph.worldWidth * printScale);
+            const scaledH = Math.ceil(targetGraph.worldHeight * printScale);
+
+            const fitBox = document.createElement('div');
+            fitBox.className = 'print-world-fit';
+            fitBox.style.width = `${scaledW}px`;
+            fitBox.style.height = `${scaledH}px`;
+
+            const pWorld = document.createElement('div');
+            pWorld.className = 'tree-world print-world';
+            pWorld.style.width = `${targetGraph.worldWidth}px`;
+            pWorld.style.height = `${targetGraph.worldHeight}px`;
+            pWorld.style.transform = `scale(${printScale.toFixed(5)})`;
+
+            // 1. Lanes, headers, branch tags
+            const pLanes = document.createElement('div');
+            pLanes.className = 'gen-lanes';
+            targetGraph.lanes.forEach(lane => {
+                const laneEl = document.createElement('div');
+                laneEl.className = 'gen-lane';
+                laneEl.style.left = `${lane.x}px`;
+                laneEl.style.width = `${lane.width}px`;
+                pLanes.appendChild(laneEl);
+
+                const hdr = document.createElement('div');
+                hdr.className = 'gen-header';
+                hdr.textContent = lane.label;
+                hdr.style.left = `${lane.x}px`;
+                hdr.style.width = `${lane.width}px`;
+                pLanes.appendChild(hdr);
+            });
+            targetGraph.branchMarkers.forEach(marker => {
+                const tag = document.createElement('div');
+                tag.className = 'branch-tag';
+                tag.textContent = marker.label;
+                tag.style.left = `${marker.x}px`;
+                tag.style.top = `${marker.y}px`;
+                pLanes.appendChild(tag);
+            });
+
+            // 2. Edges SVG
+            const pEdges = svgEl('svg', {
+                class: 'tree-edges',
+                width: String(targetGraph.worldWidth),
+                height: String(targetGraph.worldHeight),
+                viewBox: `0 0 ${targetGraph.worldWidth} ${targetGraph.worldHeight}`
+            });
+            const pEdgeGroups = new Map();
+            targetGraph.edges.forEach(edge => {
+                const d = buildEdgePathData(edge);
+                const g = svgEl('g', { class: 'edge-group' });
+                if (highlightSpec) {
+                    if (highlightSpec.mode === 'person') {
+                        if (highlightSpec.yellowEdges.has(edge.id)) g.classList.add('is-yellow');
+                        else if (highlightSpec.redEdges.has(edge.id)) g.classList.add('is-red');
+                    } else if (highlightSpec.mode === 'path') {
+                        g.classList.add('is-path');
+                    }
+                }
+                g.appendChild(svgEl('path', {
+                    class: `edge-path ${edge.colorKey}${edge.dashed ? ' is-dashed' : ''}`,
+                    d
+                }));
+                g.appendChild(svgEl('circle', {
+                    class: `edge-port ${edge.colorKey}`,
+                    cx: edge.sx.toFixed(1),
+                    cy: edge.sy.toFixed(1),
+                    r: '2.6'
+                }));
+                g.appendChild(svgEl('circle', {
+                    class: `edge-port ${edge.colorKey}`,
+                    cx: edge.ex.toFixed(1),
+                    cy: edge.ey.toFixed(1),
+                    r: '2.6'
+                }));
+                pEdgeGroups.set(edge.id, g);
+                pEdges.appendChild(g);
+            });
+            if (highlightSpec && highlightSpec.mode === 'person') {
+                highlightSpec.redEdges.forEach(eId => {
+                    const g = pEdgeGroups.get(eId);
+                    if (g) pEdges.appendChild(g);
+                });
+                highlightSpec.yellowEdges.forEach(eId => {
+                    const g = pEdgeGroups.get(eId);
+                    if (g) pEdges.appendChild(g);
+                });
+            }
+
+            // 3. Nodes + badges + image load promises
+            const childExitCounts = new Map();
+            const wifeExitCounts = new Map();
+            const husbandCountByWife = new Map();
+            targetGraph.edges.forEach(edge => {
+                if (edge.kind === 'child') {
+                    childExitCounts.set(edge.fromV, (childExitCounts.get(edge.fromV) || 0) + 1);
+                } else if (edge.kind === 'spouse') {
+                    wifeExitCounts.set(edge.fromV, (wifeExitCounts.get(edge.fromV) || 0) + 1);
+                    if (edge.wifeId) {
+                        const prev = husbandCountByWife.get(edge.wifeId);
+                        if (prev) {
+                            prev.husbandIds.add(edge.husbandId);
+                            prev.wifeVNodes.add(edge.toV);
+                        } else {
+                            husbandCountByWife.set(edge.wifeId, {
+                                husbandIds: new Set([edge.husbandId]),
+                                wifeVNodes: new Set([edge.toV])
+                            });
+                        }
+                    }
+                }
+            });
+            const wifeEntranceHusbandCount = new Map();
+            husbandCountByWife.forEach(info => {
+                if (info.husbandIds.size >= 2) {
+                    info.wifeVNodes.forEach(vId => wifeEntranceHusbandCount.set(vId, info.husbandIds.size));
+                }
+            });
+
+            const pNodes = document.createElement('div');
+            pNodes.className = 'tree-nodes';
+            const imgPromises = [];
+
+            targetGraph.vnodes.forEach(node => {
+                const p = node.person;
+                const gCls = `gender-${window.FamilyGraph.genderClass(p.gender)}`;
+                const el = document.createElement('div');
+                el.style.left = `${node.x}px`;
+                el.style.top = `${node.y}px`;
+                el.style.width = `${node.w}px`;
+                el.style.height = `${node.h}px`;
+
+                if (node.kind === 'daughter-ph' || node.kind === 'wife-ph') {
+                    el.className = `tree-block is-placeholder ${node.kind === 'daughter-ph' ? 'is-daughter-ph' : 'is-wife-ph'}`;
+                    if (node.kind === 'daughter-ph') {
+                        const lineSvg = svgEl('svg', {
+                            class: 'ph-transition-line',
+                            viewBox: `0 0 ${node.w} ${node.h}`,
+                            preserveAspectRatio: 'none'
+                        });
+                        const midY = node.h / 2;
+                        const midX = node.w / 2;
+                        lineSvg.appendChild(svgEl('line', {
+                            x1: '0', y1: String(midY), x2: String(midX), y2: String(midY),
+                            stroke: 'var(--color-female)', 'stroke-width': '2.2'
+                        }));
+                        lineSvg.appendChild(svgEl('line', {
+                            x1: String(midX), y1: String(midY), x2: String(node.w), y2: String(midY),
+                            stroke: 'var(--color-female)', 'stroke-width': '2.2', 'stroke-dasharray': '5 4'
+                        }));
+                        el.appendChild(lineSvg);
+                    }
+                    const lbl = document.createElement('span');
+                    lbl.className = 'ph-status-label';
+                    lbl.textContent = node.placeholderText;
+                    el.appendChild(lbl);
+                } else if (p.isAnon) {
+                    el.className = `tree-block is-anonymous ${gCls}` + (node.subCol === 'right' ? ' is-married-wife' : '') + (p.deceased ? ' is-deceased' : '');
+                } else {
+                    el.className = `tree-block ${gCls}` + (node.subCol === 'right' ? ' is-married-wife' : '') + (p.deceased ? ' is-deceased' : '');
+                    const av = document.createElement('div');
+                    av.className = 'avatar-box';
+                    av.style.backgroundColor = window.FamilyGraph.genderBgColor(p.gender);
+                    window.FamilyGraph.applyAvatar(av, p, p.image);
+                    if (p.image) {
+                        imgPromises.push(new Promise((resolve) => {
+                            const probe = new Image();
+                            probe.onload = () => {
+                                av.style.backgroundImage = `url("${p.image}")`;
+                                av.removeAttribute('data-initials');
+                                resolve();
+                            };
+                            probe.onerror = () => resolve();
+                            probe.src = p.image;
+                        }));
+                    }
+
+                    const info = document.createElement('div');
+                    info.className = 'person-info';
+                    const hasRealName = !!String(p.name || '').trim();
+                    const nameEl = document.createElement('div');
+                    nameEl.className = 'person-name' + (!hasRealName ? ' is-nick-only' : '');
+                    nameEl.textContent = window.FamilyGraph.displayName(p, true);
+                    info.appendChild(nameEl);
+
+                    if (hasRealName && p.nickname) {
+                        const nickEl = document.createElement('div');
+                        nickEl.className = 'person-nick';
+                        nickEl.textContent = p.nickname;
+                        info.appendChild(nickEl);
+                    }
+                    const years = window.FamilyGraph.formatYears(p);
+                    const metaText = years || p.note || '';
+                    if (metaText) {
+                        const metaEl = document.createElement('div');
+                        metaEl.className = 'person-meta' + (p.deceased ? ' is-late' : '');
+                        metaEl.textContent = metaText;
+                        info.appendChild(metaEl);
+                    }
+                    el.appendChild(av);
+                    el.appendChild(info);
+                }
+
+                if (highlightSpec) {
+                    if (highlightSpec.mode === 'person') {
+                        if (highlightSpec.focusVNodes.has(node.id)) el.classList.add('is-focus');
+                        else if (highlightSpec.yellowNodes.has(node.id)) el.classList.add('is-yellow');
+                        else if (highlightSpec.redNodes.has(node.id)) el.classList.add('is-red');
+                    } else if (highlightSpec.mode === 'path') {
+                        if (highlightSpec.focusIds.has(node.personId)) el.classList.add('is-focus');
+                        else el.classList.add('is-path');
+                    }
+                }
+
+                const childCount = childExitCounts.get(node.id) || 0;
+                const wifeCount = wifeExitCounts.get(node.id) || 0;
+                const husbandCount = wifeEntranceHusbandCount.get(node.id) || 0;
+                if (childCount >= 1) {
+                    const badge = document.createElement('span');
+                    badge.className = 'exit-count-badge is-child';
+                    badge.textContent = String(childCount);
+                    el.appendChild(badge);
+                } else if (wifeCount >= 2) {
+                    const badge = document.createElement('span');
+                    badge.className = 'exit-count-badge is-spouse';
+                    badge.textContent = String(wifeCount);
+                    el.appendChild(badge);
+                }
+                if (husbandCount >= 2) {
+                    const hBadge = document.createElement('span');
+                    hBadge.className = 'exit-count-badge is-entrance is-spouse';
+                    hBadge.textContent = String(husbandCount);
+                    el.appendChild(hBadge);
+                }
+
+                pNodes.appendChild(el);
+            });
+
+            pWorld.appendChild(pLanes);
+            pWorld.appendChild(pEdges);
+            pWorld.appendChild(pNodes);
+            fitBox.appendChild(pWorld);
+            stage.appendChild(fitBox);
+
+            // 4. Bottom footer: line legends + total people / anonymous count
+            const footer = document.createElement('div');
+            footer.className = 'print-footer';
+
+            const legend = document.createElement('div');
+            legend.className = 'print-legend';
+            legend.innerHTML = [
+                '<span class="legend-item"><span class="legend-swatch male"></span>Son</span>',
+                '<span class="legend-item"><span class="legend-swatch female"></span>Daughter</span>',
+                '<span class="legend-item"><span class="legend-swatch unknown"></span>Unknown</span>',
+                '<span class="legend-item"><span class="legend-swatch spouse"></span>Spouse</span>',
+                '<span class="legend-item"><span class="legend-swatch dashed"></span>Moved / Remarried</span>'
+            ].join('');
+
+            const total = targetGraph.stats ? targetGraph.stats.people : targetGraph.allPeople.length;
+            const anon = targetGraph.stats ? targetGraph.stats.anonymous : targetGraph.allPeople.filter(p => p.isAnon).length;
+            const counts = document.createElement('div');
+            counts.className = 'print-counts';
+            counts.innerHTML = `<span>${total}</span><span class="count-sep">/</span><span class="count-anon">${anon}</span>`;
+
+            footer.appendChild(legend);
+            footer.appendChild(counts);
+
+            printSheetEl.appendChild(stage);
+            printSheetEl.appendChild(footer);
+            return imgPromises;
+        }
+
+        async function printPdf() {
+            hidePreview();
+
+            let targetGraph = graph;
+            let highlightSpec = null;
+            let filename = 'family-tree.pdf';
+
+            if (activeSelection && activeSelection.mode === 'person') {
+                const subDb = window.FamilyGraph.buildFilteredSubDb(
+                    store.getDb(),
+                    activeSelection.sel.highlightedVNodes,
+                    activeSelection.sel.highlightedEdges
+                );
+                targetGraph = window.FamilyGraph.buildGraph(subDb, (pid) => store.getImageUrl(pid));
+                const subSel = targetGraph.getSelectionGraph(activeSelection.personId);
+                if (subSel) {
+                    highlightSpec = { mode: 'person', ...subSel };
+                }
+                const branch = (store.getDb().branches || []).find(b => b.rootId === activeSelection.personId);
+                const rawName = (branch && String(branch.label || '').trim())
+                    ? String(branch.label).trim()
+                    : String(activeSelection.personId || 'person');
+                const slug = rawName.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'person';
+                filename = `family-tree-${slug}.pdf`;
+            } else if (activeSelection && activeSelection.mode === 'path') {
+                const subDb = window.FamilyGraph.buildFilteredSubDb(
+                    store.getDb(),
+                    activeSelection.result.vnodeIds,
+                    activeSelection.result.edgeIds
+                );
+                targetGraph = window.FamilyGraph.buildGraph(subDb, (pid) => store.getImageUrl(pid));
+                highlightSpec = {
+                    mode: 'path',
+                    focusIds: new Set([activeSelection.fromId, activeSelection.toId])
+                };
+                filename = `family-tree-path-${activeSelection.fromId}-${activeSelection.toId}.pdf`;
+            }
+
+            try {
+                toast('Exporting PDF…', 'info', 2000);
+                await window.FamilyPdfExport.exportGraphToPdf(targetGraph, highlightSpec, filename);
+                toast(`Downloaded ${filename}`, 'ok', 3000);
+            } catch (err) {
+                console.error('PDF export failed:', err);
+                toast(`PDF export failed: ${err.message || err}`, 'error', 6000);
+            }
+        }
+
         return {
             setGraph,
             fitAll,
+            setZoom,
+            getScale: () => scale,
             zoomIn: () => zoomBy(1.28, null, null, true),
             zoomOut: () => zoomBy(0.78, null, null, true),
+            optimizeBranches,
+            printPdf,
             selectPerson,
             highlightPath,
             clearSelection,

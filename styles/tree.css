@@ -282,9 +282,27 @@
     background: var(--card-bg);
     border: 2px solid var(--card-bg);
     box-shadow: var(--card-shadow);
+    overflow: visible;
     cursor: pointer;
     /* NO zooming / rotating hover animations! */
     transition: opacity 220ms ease, filter 220ms ease, box-shadow 160ms ease, border-color 160ms ease;
+}
+
+/* Deceased halo sits on the top-left corner of the People Block itself (not inset on the photo) */
+.tree-block.is-deceased::before {
+    content: "";
+    position: absolute;
+    top: -8px;
+    left: -10px;
+    width: 30px;
+    height: 11px;
+    border-radius: 50%;
+    border: 2.3px solid #ffffff;
+    background: transparent;
+    transform: rotate(-16deg);
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.32);
+    pointer-events: none;
+    z-index: 5;
 }
 
 /* Gender-based border colors (no M/F marker!) */
@@ -311,6 +329,16 @@
     background: transparent !important;
     border-style: dashed;
     box-shadow: none;
+    justify-content: center;
+}
+
+.anon-spouse-label {
+    font-size: 10.5px;
+    font-weight: 650;
+    color: var(--color-spouse);
+    letter-spacing: 0.02em;
+    white-space: nowrap;
+    pointer-events: none;
 }
 
 /* Placeholder Blocks (Married daughter / Remarried wife) */
@@ -409,6 +437,11 @@
     width: 34px;
     height: 34px;
     border-radius: 6px;
+    overflow: hidden;
+}
+
+.tree-block .avatar-box.is-deceased::before {
+    content: none;
 }
 
 .tree-block .avatar-box[data-initials]::after {
@@ -509,6 +542,7 @@
  * ============================================================================ */
 
 .hover-preview {
+    --preview-inner-h: 117px; /* 120px card height minus 1.5px top & bottom border */
     position: fixed;
     z-index: 160;
     pointer-events: none;
@@ -524,6 +558,23 @@
     transition: opacity 90ms ease;
 }
 
+/* Deceased halo sits on the top-left corner of the People Card itself (never clipped) */
+.hover-preview.is-deceased::before {
+    content: "";
+    position: absolute;
+    top: -10px;
+    left: -12px;
+    width: 50px;
+    height: 26px;
+    border-radius: 50%;
+    border: 2.5px solid #ffffff;
+    background: transparent;
+    transform: rotate(-16deg);
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.28);
+    pointer-events: none;
+    z-index: 5;
+}
+
 .hover-preview.is-hidden {
     opacity: 0;
     visibility: hidden;
@@ -535,17 +586,38 @@
 .hover-preview.is-married-wife { border-color: var(--color-spouse); }
 
 .preview-media {
-    width: 90px;
-    height: 120px;
-    border-radius: 10px 0 0 10px;
-    overflow: visible;
+    height: 100%;
+    max-width: calc(var(--preview-inner-h) * 0.8);
+    border-radius: 10.5px 0 0 10.5px;
+    overflow: hidden;
     flex-shrink: 0;
+    display: flex;
+    align-items: stretch;
+    justify-content: center;
+}
+
+.preview-media.is-no-photo {
+    width: calc(var(--preview-inner-h) * 0.75);
+}
+
+.preview-media .preview-photo {
+    display: block;
+    height: 100%;
+    width: auto;
+    max-width: calc(var(--preview-inner-h) * 0.8);
+    object-fit: cover;
+    object-position: center 22%;
 }
 
 .preview-media .avatar-box {
-    width: 100%;
+    width: calc(var(--preview-inner-h) * 0.75);
     height: 100%;
-    border-radius: 10px 0 0 10px;
+    border-radius: 0;
+    overflow: hidden;
+}
+
+.preview-media .avatar-box.is-deceased::before {
+    content: none;
 }
 
 .preview-media .avatar-box[data-initials]::after {
@@ -709,6 +781,12 @@
     background: repeating-linear-gradient(90deg, var(--color-female) 0 4px, transparent 4px 7px);
 }
 
+.zoom-row {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+}
+
 .zoom-bar {
     display: inline-flex;
     align-items: center;
@@ -721,7 +799,7 @@
     align-items: center;
     justify-content: center;
     width: 32px;
-    height: 30px;
+    height: calc(30px + 1mm);
     border: 0;
     border-radius: var(--radius-pill);
     background: transparent;
@@ -733,7 +811,7 @@
 
 .zoom-pct {
     min-width: 48px;
-    height: 30px;
+    height: calc(30px + 1mm);
     padding: 0 7px;
     border: 0;
     border-radius: var(--radius-pill);
@@ -745,6 +823,26 @@
     cursor: pointer;
 }
 .zoom-pct:hover { background: var(--border-subtle); color: var(--text-primary); }
+
+.counts-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    height: calc(38px + 1mm);
+    padding: 0 13px;
+    font-size: 11.5px;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    color: var(--text-secondary);
+    white-space: nowrap;
+}
+.counts-pill .count-sep {
+    color: var(--text-muted);
+    font-weight: 500;
+}
+.counts-pill .count-anon {
+    color: var(--text-muted);
+}
 
 /* ============================================================================
  * Bottom-Center Pill-Bar & 3 Angled Drag-Drop Overlay Zones
@@ -1357,6 +1455,123 @@
     .view:has(.selection-dock:not(.is-hidden)) .legend-pill {
         opacity: 0;
         pointer-events: none;
+    }
+}
+
+/* ============================================================================
+ * Dedicated Print / PDF Export Sheet
+ * ============================================================================ */
+
+.print-sheet {
+    display: none;
+}
+
+@media print {
+    @page {
+        size: landscape;
+        margin: 8mm;
+    }
+
+    html, body {
+        width: 100% !important;
+        height: 100% !important;
+        margin: 0 !important;
+        padding: 0 !important;
+        overflow: visible !important;
+        background: var(--bg-canvas) !important;
+        -webkit-print-color-adjust: exact !important;
+        print-color-adjust: exact !important;
+    }
+
+    body > *:not(#print-sheet) {
+        display: none !important;
+    }
+
+    #print-sheet {
+        display: flex !important;
+        flex-direction: column;
+        width: 100%;
+        height: 100vh;
+        background: var(--bg-canvas);
+        overflow: hidden;
+        box-sizing: border-box;
+    }
+
+    .print-stage {
+        flex: 1;
+        min-height: 0;
+        position: relative;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        overflow: hidden;
+    }
+
+    .print-world-fit {
+        position: relative;
+        flex-shrink: 0;
+    }
+
+    .print-world {
+        position: absolute;
+        top: 0;
+        left: 0;
+        transform-origin: 0 0;
+    }
+
+    .print-world .gen-lane,
+    .print-world .gen-header,
+    .print-world .branch-tag,
+    .print-world .tree-block,
+    .print-world .edge-path,
+    .print-world .edge-port,
+    .print-world .exit-count-badge {
+        -webkit-print-color-adjust: exact !important;
+        print-color-adjust: exact !important;
+    }
+
+    .print-world .gen-lane.is-phantom,
+    .print-world .gen-header.is-phantom {
+        display: none !important;
+    }
+
+    .print-footer {
+        flex-shrink: 0;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 16px;
+        padding: 7px 14px;
+        border-top: 1px solid var(--border-strong);
+        background: var(--bg-surface-solid);
+        color: var(--text-secondary);
+        font-size: 11px;
+        -webkit-print-color-adjust: exact !important;
+        print-color-adjust: exact !important;
+    }
+
+    .print-legend {
+        display: flex;
+        align-items: center;
+        gap: 13px;
+        flex-wrap: wrap;
+    }
+
+    .print-counts {
+        font-size: 11.5px;
+        font-weight: 650;
+        font-variant-numeric: tabular-nums;
+        color: var(--text-primary);
+        white-space: nowrap;
+    }
+
+    .print-counts .count-sep {
+        color: var(--text-muted);
+        margin: 0 2px;
+    }
+
+    .print-counts .count-anon {
+        color: var(--text-muted);
     }
 }
 

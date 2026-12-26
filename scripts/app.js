@@ -101,7 +101,7 @@
 
     function renderSetupState() {
         const viewport = document.getElementById('tree-viewport');
-        ['global-search-wrap', 'btn-random', 'btn-fit', 'history-btns', 'fab-dock'].forEach(id => {
+        ['global-search-wrap', 'btn-random', 'btn-arrange', 'btn-print-pdf', 'history-btns', 'fab-dock'].forEach(id => {
             const el = document.getElementById(id);
             if (el) el.classList.add('hidden');
         });
@@ -181,7 +181,8 @@
         const modeLinkBtn = document.getElementById('mode-link');
         const topSearchWrap = document.getElementById('global-search-wrap');
         const randomBtn = document.getElementById('btn-random');
-        const fitBtn = document.getElementById('btn-fit');
+        const arrangeBtn = document.getElementById('btn-arrange');
+        const printPdfBtn = document.getElementById('btn-print-pdf');
         const fabDock = document.getElementById('fab-dock');
         const treeViewEl = document.getElementById('view-tree');
         const linkViewEl = document.getElementById('view-link');
@@ -231,7 +232,8 @@
             modeLinkBtn.classList.toggle('is-active', !isTree);
             topSearchWrap.classList.toggle('hidden', !isTree);
             randomBtn.classList.toggle('hidden', !isTree);
-            fitBtn.classList.toggle('hidden', !isTree);
+            arrangeBtn.classList.toggle('hidden', !isTree);
+            printPdfBtn.classList.toggle('hidden', !isTree);
             if (fabDock) fabDock.classList.toggle('hidden', !isTree);
             if (!isTree && linkView) linkView.redrawIfVisible();
         }
@@ -246,6 +248,8 @@
             nodesEl: document.getElementById('tree-nodes'),
             previewEl: document.getElementById('hover-preview'),
             zoomPctEl: document.getElementById('zoom-pct'),
+            countsPillEl: document.getElementById('counts-pill'),
+            printSheetEl: document.getElementById('print-sheet'),
             dockEl: document.getElementById('selection-dock'),
             trashBtn: document.getElementById('btn-trash'),
             newPersonBtn: document.getElementById('btn-new-person'),
@@ -421,10 +425,17 @@
             if (nextId) treeView.selectPerson(nextId, { frame: true, updateHash: true });
         });
 
-        fitBtn.addEventListener('click', () => treeView.fitAll(true));
+        arrangeBtn.addEventListener('click', () => treeView.optimizeBranches());
+        printPdfBtn.addEventListener('click', () => treeView.printPdf());
         document.getElementById('btn-zoom-in').addEventListener('click', () => treeView.zoomIn());
         document.getElementById('btn-zoom-out').addEventListener('click', () => treeView.zoomOut());
-        document.getElementById('zoom-pct').addEventListener('click', () => treeView.fitAll(true));
+        document.getElementById('zoom-pct').addEventListener('click', () => {
+            if (Math.round(treeView.getScale() * 100) !== 100) {
+                treeView.setZoom(1, true);
+            } else {
+                treeView.fitAll(true);
+            }
+        });
 
         function applyCurrentRoute() {
             const route = parseInitialRoute();

@@ -948,6 +948,31 @@ window.FamilyStore = (function() {
             });
         }
 
+        function setBranchOrder(orderedRootIds) {
+            return applyMutation('Optimize branch order', (draft) => {
+                if (!Array.isArray(orderedRootIds) || !orderedRootIds.length) {
+                    return { ok: false, error: 'No branch order supplied.' };
+                }
+                const byRoot = new Map(draft.branches.map(b => [b.rootId, b]));
+                const next = [];
+                const seen = new Set();
+                for (const rid of orderedRootIds) {
+                    if (byRoot.has(rid) && !seen.has(rid)) {
+                        next.push(byRoot.get(rid));
+                        seen.add(rid);
+                    }
+                }
+                for (const b of draft.branches) {
+                    if (!seen.has(b.rootId)) next.push(b);
+                }
+                const unchanged = next.length === draft.branches.length &&
+                    next.every((b, idx) => b.rootId === draft.branches[idx].rootId);
+                if (unchanged) return { ok: false, error: 'Unchanged' };
+                draft.branches = next;
+                return { ok: true };
+            });
+        }
+
         function addNewParents(targetId) {
             const currentAvail = getParentSlotAvailability(db, targetId);
             if (!currentAvail.canAdd) {
@@ -1304,6 +1329,7 @@ window.FamilyStore = (function() {
             reorderSiblings,
             reorderWives,
             reorderBranch,
+            setBranchOrder,
             addNewParents,
             connectParentChild,
             connectSpouses,

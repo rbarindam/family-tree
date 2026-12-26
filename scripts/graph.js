@@ -940,11 +940,10 @@ window.FamilyGraph = (function() {
                         const wSlot = wifeVNodeId(mid);
                         // For the focus person itself, direct spouses & spouse edges glow RED in Phase 2!
                         // For descendants (and spouse-lineage walk), spouses glow in current color.
+                        // Do NOT pull in placeholders of wives of descendants connecting to other branches.
                         if (!isFocusRoot) {
                             markEdge(`sp:${mid}`, color);
                             markNode(wSlot, color);
-                            // Show wife's real block & chain edges so her identity stays clear without pulling in other husbands
-                            markAllOfPerson(m.wifeId, color);
                         }
                         for (const cid of m.children || []) {
                             markEdge(`ch:${mid}:${cid}`, color);
@@ -1193,11 +1192,376 @@ window.FamilyGraph = (function() {
             getVNodeBounds,
             stats: {
                 people: allPeople.length,
+                anonymous: allPeople.filter(p => p.isAnon).length,
                 marriages: marriageById.size,
                 branches: branchMarkers.length,
                 generations: colCount
             }
         };
+    }
+
+    // ------------------------------------------------------------------------
+    // Deterministic Balanced Branch Reorder Optimizer (zero AI)
+    // Minimizes total dashed line length while penalizing extreme outliers
+    // via a blended objective: mean + rms + 0.15 * max.
+    // ------------------------------------------------------------------------
+    function computeBalancedBranchOrder(graph) {
+        const domains = graph.branchDomains || [];
+        const n = domains.length;
+        if (n < 2) return null;
+
+        const rootIds = domains.map(d => d.rootId);
+        const rootToIdx = new Map(rootIds.map((rid, idx) => [rid, idx]));
+        const heights = domains.map(d => d.h);
+
+        // Map every vnode to its owning branch index and relative Y offset inside that branch
+        const vnodeBranchInfo = new Map();
+        graph.vnodes.forEach(node => {
+            const cy = node.y + node.h / 2;
+            let bestIdx = -1;
+            for (let i = 0; i < n; i++) {
+                const d = domains[i];
+                if (node.y >= d.y - 1 && node.y + node.h <= d.y + d.h + 1) {
+                    bestIdx = i;
+                    break;
+                }
+            }
+            if (bestIdx === -1) {
+                let bestDist = Infinity;
+                for (let i = 0; i < n; i++) {
+                    const dist = Math.abs(domains[i].centerY - cy);
+                    if (dist < bestDist) {
+                        bestDist = dist;
+                        bestIdx = i;
+                    }
+                }
+            }
+            if (bestIdx >= 0) {
+                vnodeBranchInfo.set(node.id, {
+                    bIdx: bestIdx,
+                    relY: cy - domains[bestIdx].y,
+                    x: node.x + (node.subCol === 'right' ? 0 : node.w)
+                });
+            }
+        });
+
+        // Collect all cross-branch dashed edges (daughter-transition + remarried-chain)
+        const dashedEdges = [];
+        graph.edges.forEach(edge => {
+            if (edge.kind !== 'daughter-transition' && edge.kind !== 'remarried-chain') return;
+            const a = vnodeBranchInfo.get(edge.fromV);
+            const b = vnodeBranchInfo.get(edge.toV);
+            if (!a || !b || a.bIdx === b.bIdx) return;
+            dashedEdges.push({
+                aIdx: a.bIdx,
+                aRelY: a.relY,
+                bIdx: b.bIdx,
+                bRelY: b.relY,
+                dx: edge.ex - edge.sx
+            });
+        });
+
+        if (!dashedEdges.length) return null;
+
+        const topBuffer = new Float64Array(n);
+        function evaluate(order) {
+            let y = 0;
+            for (let pos = 0; pos < n; pos++) {
+                const bIdx = order[pos];
+                topBuffer[bIdx] = y;
+                y += heights[bIdx] + BRANCH_GAP;
+            }
+            let sum = 0;
+            let sumSq = 0;
+            let maxLen = 0;
+            const m = dashedEdges.length;
+            for (let i = 0; i < m; i++) {
+                const e = dashedEdges[i];
+                const dy = (topBuffer[e.bIdx] + e.bRelY) - (topBuffer[e.aIdx] + e.aRelY);
+                const len = Math.hypot(e.dx, dy);
+                sum += len;
+                sumSq += len * len;
+                if (len > maxLen) maxLen = len;
+            }
+            const mean = sum / m;
+            const rms = Math.sqrt(sumSq / m);
+            const score = mean + rms + 0.15 * maxLen;
+            return { score, total: sum, max: maxLen, rms, mean };
+        }
+
+        const identity = Array.from({ length: n }, (_, i) => i);
+        const before = evaluate(identity);
+
+        // Deterministic PRNG (Mulberry32) so results are 100% reproducible
+        function makeRng(seed) {
+            let a = seed >>> 0;
+            return function() {
+                a |= 0;
+                a = (a + 0x6D2B79F5) | 0;
+                let t = Math.imul(a ^ (a >>> 15), 1 | a);
+                t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+                return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+            };
+        }
+
+        function localSearch(startOrder) {
+            const arr = startOrder.slice();
+            let curScore = evaluate(arr).score;
+            let improved = true;
+            let passes = 0;
+            while (improved && passes < 12) {
+                improved = false;
+                passes++;
+                // 1. Insertion moves (move branch i to slot j)
+                for (let i = 0; i < n; i++) {
+                    const item = arr[i];
+                    arr.splice(i, 1);
+                    let bestPos = i;
+                    let bestSc = curScore;
+                    for (let j = 0; j < n; j++) {
+                        arr.splice(j, 0, item);
+                        const sc = evaluate(arr).score;
+                        if (sc < bestSc - 1e-4) {
+                            bestSc = sc;
+                            bestPos = j;
+                        }
+                        arr.splice(j, 1);
+                    }
+                    arr.splice(bestPos, 0, item);
+                    if (bestPos !== i) {
+                        curScore = bestSc;
+                        improved = true;
+                    }
+                }
+                // 2. Pairwise swaps
+                for (let i = 0; i < n; i++) {
+                    for (let j = i + 1; j < n; j++) {
+                        const tmp = arr[i];
+                        arr[i] = arr[j];
+                        arr[j] = tmp;
+                        const sc = evaluate(arr).score;
+                        if (sc < curScore - 1e-4) {
+                            curScore = sc;
+                            improved = true;
+                        } else {
+                            arr[j] = arr[i];
+                            arr[i] = tmp;
+                        }
+                    }
+                }
+                // 3. 2-opt segment reversals
+                for (let i = 0; i < n - 1; i++) {
+                    for (let j = i + 2; j < n; j++) {
+                        let l = i, r = j;
+                        while (l < r) {
+                            const t = arr[l];
+                            arr[l] = arr[r];
+                            arr[r] = t;
+                            l++;
+                            r--;
+                        }
+                        const sc = evaluate(arr).score;
+                        if (sc < curScore - 1e-4) {
+                            curScore = sc;
+                            improved = true;
+                        } else {
+                            l = i;
+                            r = j;
+                            while (l < r) {
+                                const t = arr[l];
+                                arr[l] = arr[r];
+                                arr[r] = t;
+                                l++;
+                                r--;
+                            }
+                        }
+                    }
+                }
+            }
+            return { order: arr, metrics: evaluate(arr) };
+        }
+
+        // Start from current order + deterministic barycenter order + 30 seeded restarts
+        let best = localSearch(identity);
+        const rng = makeRng(20261226);
+
+        // Barycenter heuristic seed
+        const bary = identity.slice();
+        for (let iter = 0; iter < 4; iter++) {
+            const posOf = new Array(n);
+            bary.forEach((bIdx, p) => { posOf[bIdx] = p; });
+            const sums = new Float64Array(n);
+            const cnts = new Float64Array(n);
+            dashedEdges.forEach(e => {
+                sums[e.aIdx] += posOf[e.bIdx]; cnts[e.aIdx] += 1;
+                sums[e.bIdx] += posOf[e.aIdx]; cnts[e.bIdx] += 1;
+            });
+            bary.sort((x, y) => {
+                const bx = cnts[x] ? sums[x] / cnts[x] : posOf[x];
+                const by = cnts[y] ? sums[y] / cnts[y] : posOf[y];
+                return bx - by || x - y;
+            });
+        }
+        const baryRes = localSearch(bary);
+        if (baryRes.metrics.score < best.metrics.score - 1e-4) best = baryRes;
+
+        const TRIALS = 32;
+        for (let t = 0; t < TRIALS; t++) {
+            const seedArr = identity.slice();
+            for (let i = n - 1; i > 0; i--) {
+                const j = Math.floor(rng() * (i + 1));
+                const tmp = seedArr[i];
+                seedArr[i] = seedArr[j];
+                seedArr[j] = tmp;
+            }
+            const res = localSearch(seedArr);
+            if (res.metrics.score < best.metrics.score - 1e-4) {
+                best = res;
+            }
+        }
+
+        const changed = best.order.some((bIdx, pos) => bIdx !== pos);
+        const improved = best.metrics.score < before.score - 0.5 && changed;
+        return {
+            orderedRootIds: best.order.map(bIdx => rootIds[bIdx]),
+            changed: improved,
+            before,
+            after: best.metrics,
+            edgeCount: dashedEdges.length
+        };
+    }
+
+    // ------------------------------------------------------------------------
+    // Build a Compact Sub-Database for Highlighted Tree / Path PDF Export
+    // Includes ONLY selected nodes & edges so layout has zero unnecessary gaps.
+    // ------------------------------------------------------------------------
+    function buildFilteredSubDb(db, vnodeSet, edgeSet) {
+        const peopleMap = db.people || {};
+        const marriagesMap = db.marriages || {};
+        const selectedPeople = new Set();
+
+        vnodeSet.forEach(vId => {
+            if (vId.startsWith('person:')) {
+                const pid = vId.slice(7);
+                if (peopleMap[pid]) selectedPeople.add(pid);
+            } else if (vId.startsWith('daughter-ph:')) {
+                const pid = vId.slice(12);
+                if (peopleMap[pid]) selectedPeople.add(pid);
+            } else if (vId.startsWith('wife-ph:')) {
+                const mid = vId.slice(8);
+                const m = marriagesMap[mid];
+                if (m && peopleMap[m.wifeId]) selectedPeople.add(m.wifeId);
+            }
+        });
+
+        const subPeople = {};
+        selectedPeople.forEach(pid => {
+            subPeople[pid] = { ...peopleMap[pid] };
+        });
+
+        const subMarriages = {};
+        Object.values(marriagesMap).forEach(m => {
+            if (!selectedPeople.has(m.husbandId) || !selectedPeople.has(m.wifeId)) return;
+            const keptChildren = (m.children || []).filter(
+                cid => selectedPeople.has(cid) && edgeSet.has(`ch:${m.id}:${cid}`)
+            );
+            const hasSpouseEdge = edgeSet.has(`sp:${m.id}`);
+            if (!hasSpouseEdge && keptChildren.length === 0) return;
+            subMarriages[m.id] = {
+                ...m,
+                children: keptChildren
+            };
+        });
+
+        const subHOrder = {};
+        Object.entries(db.husbandWifeOrder || {}).forEach(([hid, list]) => {
+            if (!subPeople[hid]) return;
+            const filtered = (list || []).filter(mid => !!subMarriages[mid]);
+            if (filtered.length) subHOrder[hid] = filtered;
+        });
+
+        const subWOrder = {};
+        Object.entries(db.wifeMarriageOrder || {}).forEach(([wid, list]) => {
+            if (!subPeople[wid]) return;
+            const filtered = (list || []).filter(mid => !!subMarriages[mid]);
+            if (filtered.length) subWOrder[wid] = filtered;
+        });
+
+        const subDaughterStatus = {};
+        Object.entries(db.daughterStatus || {}).forEach(([pid, status]) => {
+            if (subPeople[pid]) subDaughterStatus[pid] = status;
+        });
+
+        // Keep original branch order for any roots still present in subDb
+        const parented = new Set();
+        const wives = new Set();
+        Object.values(subMarriages).forEach(m => {
+            wives.add(m.wifeId);
+            m.children.forEach(cid => parented.add(cid));
+        });
+
+        const subBranches = [];
+        const addedRoots = new Set();
+        (db.branches || []).forEach(br => {
+            if (subPeople[br.rootId] && !parented.has(br.rootId) && !wives.has(br.rootId) && !addedRoots.has(br.rootId)) {
+                subBranches.push({ ...br, pinnedGen: null });
+                addedRoots.add(br.rootId);
+            }
+        });
+        Object.keys(subPeople).forEach(pid => {
+            const p = subPeople[pid];
+            if (!parented.has(pid) && !(p.gender === 'F' && wives.has(pid)) && !addedRoots.has(pid)) {
+                subBranches.push({
+                    id: `b_${pid}`,
+                    rootId: pid,
+                    label: primaryName(p).split(/\s+/).slice(-1)[0] || 'Branch',
+                    pinnedGen: null
+                });
+                addedRoots.add(pid);
+            }
+        });
+
+        return {
+            version: 2,
+            imageDir: db.imageDir,
+            useImages: db.useImages,
+            branches: subBranches,
+            people: subPeople,
+            marriages: subMarriages,
+            husbandWifeOrder: subHOrder,
+            wifeMarriageOrder: subWOrder,
+            daughterStatus: subDaughterStatus
+        };
+    }
+
+    function getAnonymousSpouseLabel(graph, node) {
+        if (!graph || !node || !node.person || !node.person.isAnon) return '';
+        const p = node.person;
+        if (p.gender === 'F') {
+            if (typeof node.wifeIndex === 'number' && node.wifeIndex >= 0) {
+                if ((node.wifeCount || 0) < 2) return '';
+                return `Wife #${node.wifeIndex + 1}`;
+            }
+            const wMids = graph.wifeMarriages.get(p.id) || [];
+            const mid = node.marriageId || (wMids.length ? wMids[wMids.length - 1] : null);
+            const m = mid ? graph.marriages.get(mid) : null;
+            if (!m) return '';
+            const hList = graph.husbandMarriages.get(m.husbandId) || [];
+            if (hList.length < 2) return '';
+            const idx = hList.indexOf(mid);
+            return idx >= 0 ? `Wife #${idx + 1}` : '';
+        }
+        if (p.gender === 'M') {
+            const hMids = graph.husbandMarriages.get(p.id) || [];
+            if (!hMids.length) return '';
+            const m = graph.marriages.get(hMids[0]);
+            if (!m) return '';
+            const wList = graph.wifeMarriages.get(m.wifeId) || [];
+            if (wList.length < 2) return '';
+            const idx = wList.indexOf(m.id);
+            return idx >= 0 ? `Husband #${idx + 1}` : '';
+        }
+        return '';
     }
 
     return {
@@ -1212,6 +1576,9 @@ window.FamilyGraph = (function() {
         genderClass,
         applyAvatar,
         clearImageCache,
-        buildGraph
+        buildGraph,
+        computeBalancedBranchOrder,
+        buildFilteredSubDb,
+        getAnonymousSpouseLabel
     };
 })();
