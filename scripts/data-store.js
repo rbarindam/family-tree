@@ -58,6 +58,125 @@ window.FamilyStore = (function() {
         return 'New Branch';
     }
 
+    const SAFE_LINK_SCHEMES = new Set(['http:', 'https:', 'mailto:', 'tel:']);
+
+    const LINK_DOMAIN_LABELS = [
+        // Exact or subdomain matches (ordered most-specific first)
+        { domains: ['maps.google.com', 'maps.app.goo.gl'], label: 'google maps' },
+        { domains: ['music.youtube.com'], label: 'youtube music' },
+        { domains: ['open.spotify.com', 'spotify.com', 'spoti.fi'], label: 'spotify' },
+        { domains: ['facebook.com', 'fb.com', 'fb.me', 'fb.watch', 'fb.gg', 'facebook.me'], label: 'facebook' },
+        { domains: ['instagram.com', 'instagr.am', 'ig.me'], label: 'instagram' },
+        { domains: ['whatsapp.com', 'wa.me', 'wa.link'], label: 'whatsapp' },
+        { domains: ['messenger.com', 'm.me'], label: 'messenger' },
+        { domains: ['twitter.com', 'x.com', 't.co'], label: 'x' },
+        { domains: ['linkedin.com', 'lnkd.in'], label: 'linkedin' },
+        { domains: ['youtube.com', 'youtu.be'], label: 'youtube' },
+        { domains: ['telegram.org', 'telegram.me', 't.me'], label: 'telegram' },
+        { domains: ['tiktok.com', 'vm.tiktok.com', 'vt.tiktok.com'], label: 'tiktok' },
+        { domains: ['snapchat.com', 'snap.com'], label: 'snapchat' },
+        { domains: ['pinterest.com', 'pin.it'], label: 'pinterest' },
+        { domains: ['reddit.com', 'redd.it'], label: 'reddit' },
+        { domains: ['github.com', 'git.io'], label: 'github' },
+        { domains: ['gitlab.com'], label: 'gitlab' },
+        { domains: ['threads.net', 'threads.com'], label: 'threads' },
+        { domains: ['bsky.app'], label: 'bluesky' },
+        { domains: ['mastodon.social'], label: 'mastodon' },
+        { domains: ['discord.com', 'discord.gg', 'discordapp.com'], label: 'discord' },
+        { domains: ['signal.me', 'signal.org'], label: 'signal' },
+        { domains: ['flickr.com', 'flic.kr'], label: 'flickr' },
+        { domains: ['tumblr.com', 't.umblr.com'], label: 'tumblr' },
+        { domains: ['medium.com'], label: 'medium' },
+        { domains: ['substack.com'], label: 'substack' },
+        { domains: ['wikipedia.org'], label: 'wikipedia' },
+        { domains: ['vimeo.com'], label: 'vimeo' },
+        { domains: ['twitch.tv'], label: 'twitch' },
+        { domains: ['skype.com'], label: 'skype' },
+        { domains: ['zoom.us'], label: 'zoom' }
+    ];
+
+    const SECOND_LEVEL_TLDS = new Set([
+        'co.uk', 'org.uk', 'gov.uk', 'ac.uk', 'me.uk',
+        'com.au', 'net.au', 'org.au', 'edu.au',
+        'co.in', 'net.in', 'org.in', 'gov.in', 'ac.in',
+        'co.nz', 'co.za', 'co.jp', 'co.kr', 'com.br', 'com.mx', 'com.sg'
+    ]);
+
+    function normalizeLinkUrl(rawUrl) {
+        const trimmed = String(rawUrl || '').trim();
+        if (!trimmed) return '';
+        let candidate = trimmed;
+        if (!/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(candidate)) {
+            if (/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(candidate)) {
+                candidate = `mailto:${candidate}`;
+            } else {
+                candidate = `https://${candidate}`;
+            }
+        }
+        try {
+            const parsed = new URL(candidate);
+            if (!SAFE_LINK_SCHEMES.has(parsed.protocol)) return '';
+            if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+                if (!parsed.hostname || !parsed.hostname.includes('.')) return '';
+            }
+            return parsed.href;
+        } catch {
+            return '';
+        }
+    }
+
+    function detectLinkLabel(rawUrl) {
+        const normalized = normalizeLinkUrl(rawUrl);
+        if (!normalized) return 'link';
+        try {
+            const parsed = new URL(normalized);
+            if (parsed.protocol === 'mailto:') return 'email';
+            if (parsed.protocol === 'tel:') return 'phone';
+            const host = parsed.hostname.toLowerCase().replace(/^www\./, '');
+            const path = parsed.pathname.toLowerCase();
+            if (host === 'goo.gl' && path.startsWith('/maps')) {
+                return 'google maps';
+            }
+            for (const entry of LINK_DOMAIN_LABELS) {
+                for (const d of entry.domains) {
+                    if (host === d || host.endsWith(`.${d}`)) {
+                        return entry.label;
+                    }
+                }
+            }
+            const cleanedHost = host.replace(/^(m|mobile|web|app|l)\./, '');
+            const parts = cleanedHost.split('.').filter(Boolean);
+            if (parts.length >= 3) {
+                const lastTwo = `${parts[parts.length - 2]}.${parts[parts.length - 1]}`;
+                if (SECOND_LEVEL_TLDS.has(lastTwo)) {
+                    return parts[parts.length - 3];
+                }
+            }
+            if (parts.length >= 2) {
+                return parts[parts.length - 2];
+            }
+            return parts[0] || 'link';
+        } catch {
+            return 'link';
+        }
+    }
+
+    function normalizePersonLinks(rawLinks) {
+        if (!Array.isArray(rawLinks)) return [];
+        const out = [];
+        const seen = new Set();
+        for (const item of rawLinks) {
+            if (!item || typeof item !== 'object') continue;
+            const url = normalizeLinkUrl(item.url);
+            if (!url || seen.has(url)) continue;
+            seen.add(url);
+            const rawLabel = String(item.label || '').trim();
+            const label = rawLabel || detectLinkLabel(url);
+            out.push({ url, label });
+        }
+        return out;
+    }
+
     function isAnonymousPerson(person) {
         if (!person) return true;
         return !String(person.name || '').trim() && !String(person.nickname || '').trim();
@@ -795,6 +914,12 @@ window.FamilyStore = (function() {
                 if (fields.birthYear !== undefined) p.birthYear = String(fields.birthYear).trim();
                 if (fields.note !== undefined) p.note = String(fields.note).trim();
 
+                if (fields.links !== undefined) {
+                    const cleanedLinks = normalizePersonLinks(fields.links);
+                    if (cleanedLinks.length) p.links = cleanedLinks;
+                    else delete p.links;
+                }
+
                 if (fields.expiryInput !== undefined) {
                     const exp = String(fields.expiryInput).trim();
                     if (!exp) {
@@ -1355,6 +1480,9 @@ window.FamilyStore = (function() {
         create,
         isAnonymousPerson,
         suggestBranchLabel,
+        normalizeLinkUrl,
+        detectLinkLabel,
+        normalizePersonLinks,
         processImageToJpegDataUrl
     };
 })();

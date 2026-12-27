@@ -2016,7 +2016,7 @@ window.FamilyTreeView = (function() {
             let selectedGender = raw.gender;
 
             const card = document.createElement('div');
-            card.className = 'modal-card';
+            card.className = 'modal-card is-edit';
 
             const title = document.createElement('h3');
             title.className = 'modal-title';
@@ -2094,6 +2094,153 @@ window.FamilyTreeView = (function() {
             avCol.appendChild(fileInput);
             avCol.appendChild(avHint);
             avCol.appendChild(removeAvBtn);
+
+            // Links Section (right below "Remove Avatar" button on left side)
+            const normalizeLinkUrl = window.FamilyStore.normalizeLinkUrl;
+            const detectLinkLabel = window.FamilyStore.detectLinkLabel;
+            let draftLinks = window.FamilyStore.normalizePersonLinks(raw.links);
+
+            const linksSection = document.createElement('div');
+            linksSection.className = 'edit-links-section';
+
+            const linksHeader = document.createElement('div');
+            linksHeader.className = 'field-label edit-links-header';
+            linksHeader.textContent = 'Links';
+
+            const linksList = document.createElement('div');
+            linksList.className = 'edit-links-list';
+
+            const renderLinksList = () => {
+                linksList.innerHTML = '';
+                if (!draftLinks.length) {
+                    const empty = document.createElement('div');
+                    empty.className = 'edit-links-empty';
+                    empty.textContent = 'No links yet';
+                    linksList.appendChild(empty);
+                    return;
+                }
+                draftLinks.forEach((link, idx) => {
+                    const pill = document.createElement('div');
+                    pill.className = 'person-link-pill';
+
+                    const anchor = document.createElement('a');
+                    anchor.className = 'person-link-anchor';
+                    anchor.href = link.url;
+                    anchor.target = '_blank';
+                    anchor.rel = 'noopener noreferrer';
+                    anchor.title = link.url;
+                    anchor.textContent = link.label;
+
+                    const rmBtn = document.createElement('button');
+                    rmBtn.type = 'button';
+                    rmBtn.className = 'person-link-remove';
+                    rmBtn.setAttribute('aria-label', `Remove ${link.label} link`);
+                    rmBtn.title = 'Remove link';
+                    rmBtn.innerHTML = '<svg width="9" height="9" viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M2 2l6 6M8 2L2 8"/></svg>';
+                    rmBtn.addEventListener('click', (e) => {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        draftLinks.splice(idx, 1);
+                        renderLinksList();
+                    });
+
+                    pill.appendChild(anchor);
+                    pill.appendChild(rmBtn);
+                    linksList.appendChild(pill);
+                });
+            };
+
+            const linksForm = document.createElement('div');
+            linksForm.className = 'edit-links-form';
+
+            const linkUrlInp = document.createElement('input');
+            linkUrlInp.type = 'text';
+            linkUrlInp.className = 'edit-link-url';
+            linkUrlInp.placeholder = 'URL (e.g. fb.me/user)';
+            linkUrlInp.autocomplete = 'off';
+            linkUrlInp.spellcheck = false;
+
+            const linkLabelInp = document.createElement('input');
+            linkLabelInp.type = 'text';
+            linkLabelInp.className = 'edit-link-label';
+            linkLabelInp.placeholder = 'Label (auto)';
+            linkLabelInp.autocomplete = 'off';
+
+            const syncAutoLabelPlaceholder = () => {
+                const rawVal = linkUrlInp.value.trim();
+                if (!rawVal) {
+                    linkLabelInp.placeholder = 'Label (auto)';
+                    return;
+                }
+                const normalized = normalizeLinkUrl(rawVal);
+                if (normalized) {
+                    linkLabelInp.placeholder = detectLinkLabel(normalized);
+                } else {
+                    linkLabelInp.placeholder = 'Label (auto)';
+                }
+            };
+            linkUrlInp.addEventListener('input', syncAutoLabelPlaceholder);
+
+            const addLinkBtn = document.createElement('button');
+            addLinkBtn.type = 'button';
+            addLinkBtn.className = 'btn edit-link-add-btn';
+            addLinkBtn.setAttribute('aria-label', 'Add link');
+            addLinkBtn.title = 'Add link';
+            addLinkBtn.innerHTML = '<svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M6 1.5v9M1.5 6h9"/></svg>';
+
+            const tryAddDraftLink = (silentIfEmpty = false) => {
+                const rawVal = linkUrlInp.value.trim();
+                if (!rawVal) return silentIfEmpty ? true : false;
+                const normalized = normalizeLinkUrl(rawVal);
+                if (!normalized) {
+                    toast('Enter a valid URL (e.g. facebook.com/user or fb.me/user).', 'error');
+                    linkUrlInp.focus();
+                    return false;
+                }
+                if (draftLinks.some(l => l.url === normalized)) {
+                    toast('That link is already added.', 'info');
+                    return false;
+                }
+                const label = linkLabelInp.value.trim() || detectLinkLabel(normalized);
+                draftLinks.push({ url: normalized, label });
+                linkUrlInp.value = '';
+                linkLabelInp.value = '';
+                linkLabelInp.placeholder = 'Label (auto)';
+                renderLinksList();
+                return true;
+            };
+
+            addLinkBtn.addEventListener('click', () => {
+                if (tryAddDraftLink(false)) {
+                    linkUrlInp.focus();
+                } else if (!linkUrlInp.value.trim()) {
+                    linkUrlInp.focus();
+                }
+            });
+
+            const onLinkInputKey = (e) => {
+                if (e.key === 'Enter') {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    tryAddDraftLink(false);
+                }
+            };
+            linkUrlInp.addEventListener('keydown', onLinkInputKey);
+            linkLabelInp.addEventListener('keydown', onLinkInputKey);
+
+            const linkRow = document.createElement('div');
+            linkRow.className = 'edit-links-row';
+            linkRow.appendChild(linkLabelInp);
+            linkRow.appendChild(addLinkBtn);
+
+            linksForm.appendChild(linkUrlInp);
+            linksForm.appendChild(linkRow);
+
+            linksSection.appendChild(linksHeader);
+            linksSection.appendChild(linksList);
+            linksSection.appendChild(linksForm);
+            avCol.appendChild(linksSection);
+            renderLinksList();
 
             // Fields Column
             const fieldsCol = document.createElement('div');
@@ -2268,6 +2415,9 @@ window.FamilyTreeView = (function() {
             saveBtn.textContent = 'Save';
 
             const commitSave = () => {
+                if (linkUrlInp.value.trim() && !tryAddDraftLink(true)) {
+                    return;
+                }
                 const marriageYears = {};
                 Object.entries(marriageInputs).forEach(([mid, inp]) => {
                     marriageYears[mid] = inp.value;
@@ -2278,7 +2428,8 @@ window.FamilyTreeView = (function() {
                     birthYear: birthInp.value,
                     expiryInput: expInp.value,
                     note: noteField.inp.value,
-                    marriageYears
+                    marriageYears,
+                    links: draftLinks
                 };
                 if (!genderLocked) payload.gender = selectedGender;
                 if (branchInp) payload.branchLabel = branchInp.value;

@@ -190,6 +190,21 @@ def validate_v2_db(data: Any) -> list[str]:
             errors.append(f"Person id '{pid}' contains invalid characters.")
         if p.get("gender") not in ("M", "F", None):
             errors.append(f"Person '{pid}' has invalid gender '{p.get('gender')}'.")
+        if "links" in p and p["links"] is not None:
+            links = p["links"]
+            if not isinstance(links, list):
+                errors.append(f"Person '{pid}' links must be an array.")
+            else:
+                for idx, item in enumerate(links):
+                    if not isinstance(item, dict):
+                        errors.append(f"Person '{pid}' links[{idx}] must be an object.")
+                        continue
+                    url_val = item.get("url")
+                    lbl_val = item.get("label", "")
+                    if not isinstance(url_val, str) or not url_val.strip():
+                        errors.append(f"Person '{pid}' links[{idx}].url must be a non-empty string.")
+                    if not isinstance(lbl_val, str):
+                        errors.append(f"Person '{pid}' links[{idx}].label must be a string.")
 
     child_parent_map: dict[str, str] = {}
     husband_m_seen: dict[str, set[str]] = {}
