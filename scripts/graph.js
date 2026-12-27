@@ -1263,36 +1263,70 @@ window.FamilyGraph = (function() {
             });
         });
 
-        if (!dashedEdges.length) return null;
+        const m = dashedEdges.length;
+        if (!m) return null;
+
+        // Flatten branch & edge data into typed arrays for cache-friendly, zero-alloc evaluation
+        const heightArr = Float64Array.from(heights);
+        const edgeAIdx = new Int32Array(m);
+        const edgeBIdx = new Int32Array(m);
+        const edgeARelY = new Float64Array(m);
+        const edgeBRelY = new Float64Array(m);
+        const edgeDxSq = new Float64Array(m);
+        const deg = new Int32Array(n);
+        for (let i = 0; i < m; i++) {
+            const e = dashedEdges[i];
+            edgeAIdx[i] = e.aIdx;
+            edgeBIdx[i] = e.bIdx;
+            edgeARelY[i] = e.aRelY;
+            edgeBRelY[i] = e.bRelY;
+            edgeDxSq[i] = e.dx * e.dx;
+            deg[e.aIdx]++;
+            deg[e.bIdx]++;
+        }
+
+        // Anti-sacrificial distance objective (all terms in pixels):
+        //   score = mean + 0.8 * rms + 0.4 * l4 + 0.35 * maxLen
+        // - mean keeps total distance and average individual line length minimal.
+        // - rms (L2) and l4 (L4) superlinearly penalize elongating any subset of lines.
+        // - 0.35 * maxLen strongly caps the single worst line so no line is sacrificed.
+        const W_RMS = 0.8;
+        const W_L4 = 0.4;
+        const W_MAX = 0.35;
 
         const topBuffer = new Float64Array(n);
-        function evaluate(order) {
+        const invM = 1 / m;
+
+        function evaluateGlobal(order) {
             let y = 0;
             for (let pos = 0; pos < n; pos++) {
                 const bIdx = order[pos];
                 topBuffer[bIdx] = y;
-                y += heights[bIdx] + BRANCH_GAP;
+                y += heightArr[bIdx] + BRANCH_GAP;
             }
             let sum = 0;
             let sumSq = 0;
-            let maxLen = 0;
-            const m = dashedEdges.length;
+            let sum4 = 0;
+            let maxLenSq = 0;
             for (let i = 0; i < m; i++) {
-                const e = dashedEdges[i];
-                const dy = (topBuffer[e.bIdx] + e.bRelY) - (topBuffer[e.aIdx] + e.aRelY);
-                const len = Math.hypot(e.dx, dy);
-                sum += len;
-                sumSq += len * len;
-                if (len > maxLen) maxLen = len;
+                const dy = (topBuffer[edgeBIdx[i]] + edgeBRelY[i]) - (topBuffer[edgeAIdx[i]] + edgeARelY[i]);
+                const lenSq = edgeDxSq[i] + dy * dy;
+                sum += Math.sqrt(lenSq);
+                sumSq += lenSq;
+                sum4 += lenSq * lenSq;
+                if (lenSq > maxLenSq) maxLenSq = lenSq;
             }
-            const mean = sum / m;
-            const rms = Math.sqrt(sumSq / m);
-            const score = mean + rms + 0.15 * maxLen;
-            return { score, total: sum, max: maxLen, rms, mean };
+            const mean = sum * invM;
+            const rms = Math.sqrt(sumSq * invM);
+            const l4 = Math.sqrt(Math.sqrt(sum4 * invM));
+            const maxLen = Math.sqrt(maxLenSq);
+            const score = mean + W_RMS * rms + W_L4 * l4 + W_MAX * maxLen;
+            return { score, total: sum, max: maxLen, rms, l4, mean };
         }
 
-        const identity = Array.from({ length: n }, (_, i) => i);
-        const before = evaluate(identity);
+        const identity = new Int32Array(n);
+        for (let i = 0; i < n; i++) identity[i] = i;
+        const before = evaluateGlobal(identity);
 
         // Deterministic PRNG (Mulberry32) so results are 100% reproducible
         function makeRng(seed) {
@@ -1305,70 +1339,382 @@ window.FamilyGraph = (function() {
                 return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
             };
         }
+        const rng = makeRng(20261226);
 
-        function localSearch(startOrder) {
-            const arr = startOrder.slice();
-            let curScore = evaluate(arr).score;
-            let improved = true;
-            let passes = 0;
-            while (improved && passes < 12) {
-                improved = false;
-                passes++;
-                // 1. Insertion moves (move branch i to slot j)
-                for (let i = 0; i < n; i++) {
-                    const item = arr[i];
-                    arr.splice(i, 1);
-                    let bestPos = i;
-                    let bestSc = curScore;
-                    for (let j = 0; j < n; j++) {
-                        arr.splice(j, 0, item);
-                        const sc = evaluate(arr).score;
-                        if (sc < bestSc - 1e-4) {
+        // Decompose branches into connected components via union-find.
+        // Moving unlinked branches outside and keeping each connected component contiguous
+        // is strictly optimal (dead gaps between linked branches can only lengthen edges)
+        // and dramatically shrinks the search space.
+        const parent = new Int32Array(n);
+        for (let i = 0; i < n; i++) parent[i] = i;
+        function find(x) {
+            while (parent[x] !== x) {
+                parent[x] = parent[parent[x]];
+                x = parent[x];
+            }
+            return x;
+        }
+        for (let i = 0; i < m; i++) {
+            const ra = find(edgeAIdx[i]);
+            const rb = find(edgeBIdx[i]);
+            if (ra !== rb) parent[rb] = ra;
+        }
+
+        const compMap = new Map();
+        const isolated = [];
+        for (let i = 0; i < n; i++) {
+            if (deg[i] === 0) {
+                isolated.push(i);
+                continue;
+            }
+            const r = find(i);
+            let comp = compMap.get(r);
+            if (!comp) {
+                comp = { nodes: [], edges: [] };
+                compMap.set(r, comp);
+            }
+            comp.nodes.push(i);
+        }
+        for (let i = 0; i < m; i++) {
+            compMap.get(find(edgeAIdx[i])).edges.push(i);
+        }
+
+        // Optimize each connected component independently
+        function optimizeComponent(nodes, edgeIds) {
+            const cn = nodes.length;
+            const cm = edgeIds.length;
+            if (cn <= 2 || cm === 0) return nodes;
+
+            const localOf = new Int32Array(n);
+            localOf.fill(-1);
+            const cHeight = new Float64Array(cn);
+            for (let i = 0; i < cn; i++) {
+                localOf[nodes[i]] = i;
+                cHeight[i] = heightArr[nodes[i]];
+            }
+
+            const cA = new Int32Array(cm);
+            const cB = new Int32Array(cm);
+            const cARelY = new Float64Array(cm);
+            const cBRelY = new Float64Array(cm);
+            const cDxSq = new Float64Array(cm);
+            const cDeg = new Int32Array(cn);
+            for (let i = 0; i < cm; i++) {
+                const ge = edgeIds[i];
+                const la = localOf[edgeAIdx[ge]];
+                const lb = localOf[edgeBIdx[ge]];
+                cA[i] = la;
+                cB[i] = lb;
+                cARelY[i] = edgeARelY[ge];
+                cBRelY[i] = edgeBRelY[ge];
+                cDxSq[i] = edgeDxSq[ge];
+                cDeg[la]++;
+                cDeg[lb]++;
+            }
+
+            const invCm = 1 / cm;
+            const cTop = new Float64Array(cn);
+            const cTopEval = new Float64Array(cn);
+
+            function evalComp(order) {
+                let y = 0;
+                for (let pos = 0; pos < cn; pos++) {
+                    const b = order[pos];
+                    cTopEval[b] = y;
+                    y += cHeight[b] + BRANCH_GAP;
+                }
+                let sum = 0;
+                let sumSq = 0;
+                let sum4 = 0;
+                let maxLenSq = 0;
+                for (let i = 0; i < cm; i++) {
+                    const dy = (cTopEval[cB[i]] + cBRelY[i]) - (cTopEval[cA[i]] + cARelY[i]);
+                    const lenSq = cDxSq[i] + dy * dy;
+                    sum += Math.sqrt(lenSq);
+                    sumSq += lenSq;
+                    sum4 += lenSq * lenSq;
+                    if (lenSq > maxLenSq) maxLenSq = lenSq;
+                }
+                return (
+                    sum * invCm +
+                    W_RMS * Math.sqrt(sumSq * invCm) +
+                    W_L4 * Math.sqrt(Math.sqrt(sum4 * invCm)) +
+                    W_MAX * Math.sqrt(maxLenSq)
+                );
+            }
+
+            // Exact global optimum via Heap's algorithm for tiny components (<= 5 branches -> <= 120 perms)
+            if (cn <= 5) {
+                const perm = new Int32Array(cn);
+                const bestPerm = new Int32Array(cn);
+                for (let i = 0; i < cn; i++) {
+                    perm[i] = i;
+                    bestPerm[i] = i;
+                }
+                let bestSc = evalComp(perm);
+                const c = new Int32Array(cn);
+                let idx = 0;
+                while (idx < cn) {
+                    if (c[idx] < idx) {
+                        const swapIdx = (idx & 1) === 0 ? 0 : c[idx];
+                        const t = perm[swapIdx];
+                        perm[swapIdx] = perm[idx];
+                        perm[idx] = t;
+                        const sc = evalComp(perm);
+                        if (sc < bestSc - 1e-6) {
                             bestSc = sc;
-                            bestPos = j;
+                            bestPerm.set(perm);
                         }
-                        arr.splice(j, 1);
-                    }
-                    arr.splice(bestPos, 0, item);
-                    if (bestPos !== i) {
-                        curScore = bestSc;
-                        improved = true;
-                    }
-                }
-                // 2. Pairwise swaps
-                for (let i = 0; i < n; i++) {
-                    for (let j = i + 1; j < n; j++) {
-                        const tmp = arr[i];
-                        arr[i] = arr[j];
-                        arr[j] = tmp;
-                        const sc = evaluate(arr).score;
-                        if (sc < curScore - 1e-4) {
-                            curScore = sc;
-                            improved = true;
-                        } else {
-                            arr[j] = arr[i];
-                            arr[i] = tmp;
-                        }
+                        c[idx]++;
+                        idx = 0;
+                    } else {
+                        c[idx] = 0;
+                        idx++;
                     }
                 }
-                // 3. 2-opt segment reversals
-                for (let i = 0; i < n - 1; i++) {
-                    for (let j = i + 2; j < n; j++) {
-                        let l = i, r = j;
-                        while (l < r) {
-                            const t = arr[l];
-                            arr[l] = arr[r];
-                            arr[r] = t;
-                            l++;
-                            r--;
+                return Array.from(bestPerm, li => nodes[li]);
+            }
+
+            // CSR adjacency list for O(deg(u) + deg(v)) incremental swaps
+            const incStart = new Int32Array(cn + 1);
+            for (let i = 0; i < cn; i++) incStart[i + 1] = incStart[i] + cDeg[i];
+            const incEdge = new Int32Array(cm * 2);
+            const incWrite = new Int32Array(incStart.subarray(0, cn));
+            for (let i = 0; i < cm; i++) {
+                incEdge[incWrite[cA[i]]++] = i;
+                incEdge[incWrite[cB[i]]++] = i;
+            }
+
+            const curDy = new Float64Array(cm);
+            const curLen = new Float64Array(cm);
+            const curLenSq = new Float64Array(cm);
+            const curLen4 = new Float64Array(cm);
+            const edgeStamp = new Int32Array(cm);
+            let stampSeq = 0;
+
+            function localSearch(startOrder) {
+                const arr = new Int32Array(startOrder);
+                let curScore = 0;
+                let curSum = 0;
+                let curSumSq = 0;
+                let curSum4 = 0;
+                let curMaxLenSq = 0;
+                let curMaxEdge = 0;
+
+                function syncState() {
+                    let y = 0;
+                    for (let pos = 0; pos < cn; pos++) {
+                        const b = arr[pos];
+                        cTop[b] = y;
+                        y += cHeight[b] + BRANCH_GAP;
+                    }
+                    curSum = 0;
+                    curSumSq = 0;
+                    curSum4 = 0;
+                    curMaxLenSq = 0;
+                    curMaxEdge = 0;
+                    for (let i = 0; i < cm; i++) {
+                        const dy = (cTop[cB[i]] + cBRelY[i]) - (cTop[cA[i]] + cARelY[i]);
+                        const lenSq = cDxSq[i] + dy * dy;
+                        const len = Math.sqrt(lenSq);
+                        const len4 = lenSq * lenSq;
+                        curDy[i] = dy;
+                        curLen[i] = len;
+                        curLenSq[i] = lenSq;
+                        curLen4[i] = len4;
+                        curSum += len;
+                        curSumSq += lenSq;
+                        curSum4 += len4;
+                        if (lenSq > curMaxLenSq) {
+                            curMaxLenSq = lenSq;
+                            curMaxEdge = i;
                         }
-                        const sc = evaluate(arr).score;
-                        if (sc < curScore - 1e-4) {
-                            curScore = sc;
+                    }
+                    curScore = (
+                        curSum * invCm +
+                        W_RMS * Math.sqrt(curSumSq * invCm) +
+                        W_L4 * Math.sqrt(Math.sqrt(curSum4 * invCm)) +
+                        W_MAX * Math.sqrt(curMaxLenSq)
+                    );
+                }
+
+                // Apply delta to only edges touching branches u (dU) and v (dV).
+                // Works for both adjacent swaps and equal-height non-adjacent swaps.
+                function applyPairShift(u, dU, v, dV) {
+                    cTop[u] += dU;
+                    cTop[v] += dV;
+                    stampSeq++;
+                    if (stampSeq === 0x7fffffff) {
+                        edgeStamp.fill(0);
+                        stampSeq = 1;
+                    }
+                    let touchedMax = false;
+                    let maxSq = curMaxLenSq;
+                    let maxE = curMaxEdge;
+
+                    for (let k = incStart[u], end = incStart[u + 1]; k < end; k++) {
+                        const e = incEdge[k];
+                        edgeStamp[e] = stampSeq;
+                        const a = cA[e];
+                        const b = cB[e];
+                        let dy = curDy[e];
+                        if (a === u) dy -= dU;
+                        else if (a === v) dy -= dV;
+                        if (b === u) dy += dU;
+                        else if (b === v) dy += dV;
+                        const lenSq = cDxSq[e] + dy * dy;
+                        const len = Math.sqrt(lenSq);
+                        const len4 = lenSq * lenSq;
+                        curSum += len - curLen[e];
+                        curSumSq += lenSq - curLenSq[e];
+                        curSum4 += len4 - curLen4[e];
+                        curDy[e] = dy;
+                        curLen[e] = len;
+                        curLenSq[e] = lenSq;
+                        curLen4[e] = len4;
+                        if (lenSq > maxSq) {
+                            maxSq = lenSq;
+                            maxE = e;
+                        } else if (e === curMaxEdge) {
+                            touchedMax = true;
+                        }
+                    }
+                    for (let k = incStart[v], end = incStart[v + 1]; k < end; k++) {
+                        const e = incEdge[k];
+                        if (edgeStamp[e] === stampSeq) continue;
+                        const a = cA[e];
+                        const dy = curDy[e] + (a === v ? -dV : dV);
+                        const lenSq = cDxSq[e] + dy * dy;
+                        const len = Math.sqrt(lenSq);
+                        const len4 = lenSq * lenSq;
+                        curSum += len - curLen[e];
+                        curSumSq += lenSq - curLenSq[e];
+                        curSum4 += len4 - curLen4[e];
+                        curDy[e] = dy;
+                        curLen[e] = len;
+                        curLenSq[e] = lenSq;
+                        curLen4[e] = len4;
+                        if (lenSq > maxSq) {
+                            maxSq = lenSq;
+                            maxE = e;
+                        } else if (e === curMaxEdge) {
+                            touchedMax = true;
+                        }
+                    }
+                    if (touchedMax && maxE === curMaxEdge) {
+                        maxSq = 0;
+                        maxE = 0;
+                        for (let i = 0; i < cm; i++) {
+                            if (curLenSq[i] > maxSq) {
+                                maxSq = curLenSq[i];
+                                maxE = i;
+                            }
+                        }
+                    }
+                    curMaxLenSq = maxSq;
+                    curMaxEdge = maxE;
+                    const meanSq = curSumSq * invCm;
+                    const mean4 = curSum4 * invCm;
+                    return (
+                        curSum * invCm +
+                        W_RMS * Math.sqrt(meanSq > 0 ? meanSq : 0) +
+                        W_L4 * Math.sqrt(Math.sqrt(mean4 > 0 ? mean4 : 0)) +
+                        W_MAX * Math.sqrt(curMaxLenSq)
+                    );
+                }
+
+                function swapAdjacent(leftPos) {
+                    const u = arr[leftPos];
+                    const v = arr[leftPos + 1];
+                    arr[leftPos] = v;
+                    arr[leftPos + 1] = u;
+                    return applyPairShift(u, cHeight[v] + BRANCH_GAP, v, -(cHeight[u] + BRANCH_GAP));
+                }
+
+                syncState();
+                let passes = 0;
+                while (passes < 12) {
+                    let improved = false;
+                    passes++;
+                    // 1. Insertion moves via incremental adjacent swaps (O(cn * cm) total per pass)
+                    for (let i = 0; i < cn; i++) {
+                        let bestPos = i;
+                        let bestSc = curScore;
+                        let pos = i;
+                        while (pos > 0) {
+                            pos--;
+                            const sc = swapAdjacent(pos);
+                            if (sc < bestSc - 1e-4) {
+                                bestSc = sc;
+                                bestPos = pos;
+                            }
+                        }
+                        while (pos < cn - 1) {
+                            const sc = swapAdjacent(pos);
+                            pos++;
+                            if (sc < bestSc - 1e-4) {
+                                bestSc = sc;
+                                bestPos = pos;
+                            }
+                        }
+                        while (pos > bestPos) {
+                            pos--;
+                            swapAdjacent(pos);
+                        }
+                        if (bestPos !== i) {
+                            curScore = bestSc;
                             improved = true;
-                        } else {
-                            l = i;
-                            r = j;
+                        }
+                    }
+                    syncState();
+
+                    // 2. Pairwise swaps (O(deg) fast path when heights match and state is clean)
+                    let stateDirty = false;
+                    for (let i = 0; i < cn; i++) {
+                        for (let j = i + 1; j < cn; j++) {
+                            const u = arr[i];
+                            const v = arr[j];
+                            if (cHeight[u] === cHeight[v]) {
+                                if (stateDirty) {
+                                    syncState();
+                                    stateDirty = false;
+                                }
+                                const delta = cTop[v] - cTop[u];
+                                arr[i] = v;
+                                arr[j] = u;
+                                const sc = applyPairShift(u, delta, v, -delta);
+                                if (sc < curScore - 1e-4) {
+                                    curScore = sc;
+                                    improved = true;
+                                } else {
+                                    arr[i] = u;
+                                    arr[j] = v;
+                                    applyPairShift(u, -delta, v, delta);
+                                }
+                            } else {
+                                arr[i] = v;
+                                arr[j] = u;
+                                const sc = evalComp(arr);
+                                if (sc < curScore - 1e-4) {
+                                    curScore = sc;
+                                    improved = true;
+                                    stateDirty = true;
+                                } else {
+                                    arr[i] = u;
+                                    arr[j] = v;
+                                }
+                            }
+                        }
+                    }
+                    if (improved) {
+                        syncState();
+                        continue;
+                    }
+
+                    // 3. 2-opt segment reversals (only after insertion + swap settle)
+                    for (let i = 0; i < cn - 1; i++) {
+                        for (let j = i + 2; j < cn; j++) {
+                            let l = i, r = j;
                             while (l < r) {
                                 const t = arr[l];
                                 arr[l] = arr[r];
@@ -1376,60 +1722,101 @@ window.FamilyGraph = (function() {
                                 l++;
                                 r--;
                             }
+                            const sc = evalComp(arr);
+                            if (sc < curScore - 1e-4) {
+                                curScore = sc;
+                                improved = true;
+                            } else {
+                                l = i;
+                                r = j;
+                                while (l < r) {
+                                    const t = arr[l];
+                                    arr[l] = arr[r];
+                                    arr[r] = t;
+                                    l++;
+                                    r--;
+                                }
+                            }
                         }
                     }
+                    if (!improved) break;
+                    syncState();
+                }
+                return { order: arr, score: evalComp(arr) };
+            }
+
+            const compIdentity = new Int32Array(cn);
+            for (let i = 0; i < cn; i++) compIdentity[i] = i;
+
+            let best = localSearch(compIdentity);
+
+            // Barycenter heuristic seed (4 passes)
+            const bary = new Int32Array(compIdentity);
+            const posOf = new Int32Array(cn);
+            const sums = new Float64Array(cn);
+            const cnts = new Int32Array(cn);
+            for (let iter = 0; iter < 4; iter++) {
+                for (let p = 0; p < cn; p++) posOf[bary[p]] = p;
+                sums.fill(0);
+                cnts.fill(0);
+                for (let i = 0; i < cm; i++) {
+                    const a = cA[i];
+                    const b = cB[i];
+                    sums[a] += posOf[b]; cnts[a]++;
+                    sums[b] += posOf[a]; cnts[b]++;
+                }
+                bary.sort((x, y) => {
+                    const bx = cnts[x] ? sums[x] / cnts[x] : posOf[x];
+                    const by = cnts[y] ? sums[y] / cnts[y] : posOf[y];
+                    return bx - by || x - y;
+                });
+            }
+            const baryRes = localSearch(bary);
+            if (baryRes.score < best.score - 1e-4) best = baryRes;
+
+            // Adaptive seeded restarts: stop early once search plateaus to save CPU/power
+            const MIN_TRIALS = 12;
+            const MAX_TRIALS = cn > 24 ? 24 : 32;
+            const STAGNATION_LIMIT = cn > 24 ? 8 : 10;
+            const seedArr = new Int32Array(cn);
+            let stagnant = 0;
+            for (let t = 0; t < MAX_TRIALS; t++) {
+                seedArr.set(compIdentity);
+                for (let i = cn - 1; i > 0; i--) {
+                    const j = Math.floor(rng() * (i + 1));
+                    const tmp = seedArr[i];
+                    seedArr[i] = seedArr[j];
+                    seedArr[j] = tmp;
+                }
+                const res = localSearch(seedArr);
+                if (res.score < best.score - 1e-4) {
+                    best = res;
+                    stagnant = 0;
+                } else {
+                    stagnant++;
+                    if (t + 1 >= MIN_TRIALS && stagnant >= STAGNATION_LIMIT) break;
                 }
             }
-            return { order: arr, metrics: evaluate(arr) };
+            return Array.from(best.order, li => nodes[li]);
         }
 
-        // Start from current order + deterministic barycenter order + 30 seeded restarts
-        let best = localSearch(identity);
-        const rng = makeRng(20261226);
+        const finalOrder = new Int32Array(n);
+        let writePos = 0;
+        compMap.forEach(comp => {
+            const opt = optimizeComponent(comp.nodes, comp.edges);
+            for (let i = 0; i < opt.length; i++) finalOrder[writePos++] = opt[i];
+        });
+        for (let i = 0; i < isolated.length; i++) finalOrder[writePos++] = isolated[i];
 
-        // Barycenter heuristic seed
-        const bary = identity.slice();
-        for (let iter = 0; iter < 4; iter++) {
-            const posOf = new Array(n);
-            bary.forEach((bIdx, p) => { posOf[bIdx] = p; });
-            const sums = new Float64Array(n);
-            const cnts = new Float64Array(n);
-            dashedEdges.forEach(e => {
-                sums[e.aIdx] += posOf[e.bIdx]; cnts[e.aIdx] += 1;
-                sums[e.bIdx] += posOf[e.aIdx]; cnts[e.bIdx] += 1;
-            });
-            bary.sort((x, y) => {
-                const bx = cnts[x] ? sums[x] / cnts[x] : posOf[x];
-                const by = cnts[y] ? sums[y] / cnts[y] : posOf[y];
-                return bx - by || x - y;
-            });
-        }
-        const baryRes = localSearch(bary);
-        if (baryRes.metrics.score < best.metrics.score - 1e-4) best = baryRes;
-
-        const TRIALS = 32;
-        for (let t = 0; t < TRIALS; t++) {
-            const seedArr = identity.slice();
-            for (let i = n - 1; i > 0; i--) {
-                const j = Math.floor(rng() * (i + 1));
-                const tmp = seedArr[i];
-                seedArr[i] = seedArr[j];
-                seedArr[j] = tmp;
-            }
-            const res = localSearch(seedArr);
-            if (res.metrics.score < best.metrics.score - 1e-4) {
-                best = res;
-            }
-        }
-
-        const changed = best.order.some((bIdx, pos) => bIdx !== pos);
-        const improved = best.metrics.score < before.score - 0.5 && changed;
+        const after = evaluateGlobal(finalOrder);
+        const changed = Array.prototype.some.call(finalOrder, (bIdx, pos) => bIdx !== pos);
+        const improved = changed && after.score < before.score - 0.5;
         return {
-            orderedRootIds: best.order.map(bIdx => rootIds[bIdx]),
+            orderedRootIds: Array.from(finalOrder, bIdx => rootIds[bIdx]),
             changed: improved,
             before,
-            after: best.metrics,
-            edgeCount: dashedEdges.length
+            after,
+            edgeCount: m
         };
     }
 

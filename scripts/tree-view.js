@@ -2993,6 +2993,27 @@ window.FamilyTreeView = (function() {
             return imgPromises;
         }
 
+        function buildSandboxedRearrangedGraph(subDb) {
+            const imageUrlFn = (pid) => store.getImageUrl(pid);
+            const initialGraph = window.FamilyGraph.buildGraph(subDb, imageUrlFn);
+            const opt = window.FamilyGraph.computeBalancedBranchOrder(initialGraph);
+            if (!opt || !opt.changed) return initialGraph;
+            const byRoot = new Map((subDb.branches || []).map(b => [b.rootId, b]));
+            const reordered = [];
+            const seen = new Set();
+            opt.orderedRootIds.forEach(rid => {
+                const b = byRoot.get(rid);
+                if (b && !seen.has(rid)) {
+                    reordered.push(b);
+                    seen.add(rid);
+                }
+            });
+            (subDb.branches || []).forEach(b => {
+                if (!seen.has(b.rootId)) reordered.push(b);
+            });
+            return window.FamilyGraph.buildGraph({ ...subDb, branches: reordered }, imageUrlFn);
+        }
+
         async function printPdf() {
             hidePreview();
 
@@ -3006,7 +3027,7 @@ window.FamilyTreeView = (function() {
                     activeSelection.sel.highlightedVNodes,
                     activeSelection.sel.highlightedEdges
                 );
-                targetGraph = window.FamilyGraph.buildGraph(subDb, (pid) => store.getImageUrl(pid));
+                targetGraph = buildSandboxedRearrangedGraph(subDb);
                 const subSel = targetGraph.getSelectionGraph(activeSelection.personId);
                 if (subSel) {
                     const focusP = targetGraph.byPersonId.get(activeSelection.personId);
@@ -3069,7 +3090,7 @@ window.FamilyTreeView = (function() {
                 });
 
                 const subDb = window.FamilyGraph.buildFilteredSubDb(rawDb, bridgeVNodes, bridgeEdges);
-                targetGraph = window.FamilyGraph.buildGraph(subDb, (pid) => store.getImageUrl(pid));
+                targetGraph = buildSandboxedRearrangedGraph(subDb);
 
                 const pathPersonIds = new Set((res.hops || []).map(h => h.id));
                 const pathEdges = new Set();

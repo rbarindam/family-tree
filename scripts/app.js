@@ -104,7 +104,20 @@
         el.className = `toast is-${kind}`;
         el.textContent = message;
         root.appendChild(el);
-        setTimeout(() => el.remove(), duration);
+
+        let hovered = false;
+        let expired = false;
+        el.addEventListener('mouseenter', () => {
+            hovered = true;
+        });
+        el.addEventListener('mouseleave', () => {
+            hovered = false;
+            if (expired) el.remove();
+        });
+        setTimeout(() => {
+            expired = true;
+            if (!hovered && !el.matches(':hover')) el.remove();
+        }, duration);
     }
 
     function showServerStoppedOverlay() {
